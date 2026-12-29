@@ -129,6 +129,15 @@ Java_com_vietphrase_browser_engine_NativeVietPhraseEngine_nativeToSimplified(
     return utf8ToJstring(env, gEngine.toSimplified(input));
 }
 
+JNIEXPORT jstring JNICALL
+Java_com_vietphrase_browser_engine_NativeVietPhraseEngine_nativeToHanViet(
+    JNIEnv* env, jobject /*thiz*/,
+    jstring text
+) {
+    std::string input = jstringToUtf8(env, text);
+    return utf8ToJstring(env, gEngine.toHanViet(input));
+}
+
 JNIEXPORT jint JNICALL
 Java_com_vietphrase_browser_engine_NativeVietPhraseEngine_nativeSetStoryNames(
     JNIEnv* env, jobject /*thiz*/,

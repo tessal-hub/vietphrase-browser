@@ -65,6 +65,9 @@ import com.vietphrase.browser.engine.AiConfigStore
 import com.vietphrase.browser.engine.AiPolishConfig
 import com.vietphrase.browser.engine.AlignedResult
 import com.vietphrase.browser.engine.AlignedSpan
+import com.vietphrase.browser.engine.AnkiHelper
+import com.vietphrase.browser.engine.AnkiResult
+import com.vietphrase.browser.engine.FlashcardDraft
 import com.vietphrase.browser.engine.BenchmarkResult
 import com.vietphrase.browser.engine.BootstrapReport
 import com.vietphrase.browser.engine.ConvertMode
@@ -210,6 +213,34 @@ class MainActivity : ComponentActivity() {
                     } else {
                         "${cfg.provider.name}|${cfg.model}|${cfg.genrePreset.id}"
                     }
+
+                var pendingSelectionViParagraph by remember { mutableStateOf("") }
+                var pendingAnkiDraft by remember { mutableStateOf<FlashcardDraft?>(null) }
+
+                fun dispatchAnkiDraft(draft: FlashcardDraft) {
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            AnkiHelper.addFlashcard(this@MainActivity, draft)
+                        }
+                        val msg = when (res) {
+                            is AnkiResult.AddedToAnkiDroid ->
+                                "Đã thêm thẻ \"${draft.wordZh}\" vào AnkiDroid (${res.deckName})!"
+                            is AnkiResult.SavedToTsvFallback ->
+                                "Đã lưu thẻ #${res.totalCards} vào sổ Anki (TSV) — ${res.reason}"
+                            is AnkiResult.Error -> res.message
+                        }
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+
+                val ankiPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { _ ->
+                    pendingAnkiDraft?.let { draft ->
+                        pendingAnkiDraft = null
+                        dispatchAnkiDraft(draft)
+                    }
+                }
 
                 // Reader Mode & Background TTS state
                 val readerPrefs = remember { getSharedPreferences("vp_reader_prefs", MODE_PRIVATE) }
@@ -1042,6 +1073,7 @@ class MainActivity : ComponentActivity() {
                                         refreshLibraryLists()
                                     }
                                     pendingTokenChips = emptyList()
+                                    pendingSelectionViParagraph = ""
                                     pendingSelection = resolved
                                 }
                             }
@@ -1145,7 +1177,7 @@ class MainActivity : ComponentActivity() {
                             onStopSpeak = { TtsPlaybackService.stopPlayback(this@MainActivity) },
                             onCycleSpeechRate = { TtsPlaybackService.cycleSpeed(this@MainActivity) },
                             onCycleSleepTimer = { TtsPlaybackService.cycleSleepTimer(this@MainActivity) },
-                            onLongPressParagraph = { _, origZh, _ ->
+                            onLongPressParagraph = { _, origZh, viText ->
                                 if (origZh.isBlank()) return@ReaderScreen
                                 scope.launch {
                                     val aligned = withContext(Dispatchers.Default) {
@@ -1164,6 +1196,7 @@ class MainActivity : ComponentActivity() {
                                         refreshLibraryLists()
                                     }
                                     pendingTokenChips = chips
+                                    pendingSelectionViParagraph = viText
                                     pendingSelection = ResolvedSelection(
                                         origParagraph = origZh,
                                         zhStart = first?.zhStart ?: 0,
@@ -1236,18 +1269,42 @@ class MainActivity : ComponentActivity() {
                     }
 
                     pendingSelection?.let { sel ->
+                        val storyTitleResolved = activeProfile?.title
+                            ?: BrowserRepository.friendlyTitleForUrl(browserState.currentUrl)
                         AddNameDialog(
                             selection = sel,
-                            storyTitle = activeProfile?.title ?: BrowserRepository.friendlyTitleForUrl(browserState.currentUrl),
+                            storyTitle = storyTitleResolved,
                             storyPrefix = activeProfile?.urlPrefix ?: BrowserRepository.deriveUrlPrefix(browserState.currentUrl),
                             tokenChips = pendingTokenChips,
+                            hanVietLookup = { engine.toHanViet(it) },
+                            onMineAnkiCard = { wordZh, pinyin, hanViet, meaningVi ->
+                                val draft = FlashcardDraft(
+                                    wordZh = wordZh,
+                                    pinyin = pinyin,
+                                    hanViet = hanViet,
+                                    meaningVi = meaningVi,
+                                    sentenceZh = sel.origParagraph,
+                                    sentenceVi = pendingSelectionViParagraph,
+                                    sourceTitle = storyTitleResolved
+                                )
+                                if (AnkiHelper.isAnkiDroidInstalled(this@MainActivity) &&
+                                    !AnkiHelper.hasAnkiPermission(this@MainActivity)
+                                ) {
+                                    pendingAnkiDraft = draft
+                                    ankiPermissionLauncher.launch(AnkiHelper.ANKIDROID_PERMISSION)
+                                } else {
+                                    dispatchAnkiDraft(draft)
+                                }
+                            },
                             onDismiss = {
                                 pendingSelection = null
                                 pendingTokenChips = emptyList()
+                                pendingSelectionViParagraph = ""
                             },
                             onSave = { zh, vi, saveAsGlobal ->
                                 pendingSelection = null
                                 pendingTokenChips = emptyList()
+                                pendingSelectionViParagraph = ""
                                 saveNameOrOverride(zh, vi, saveAsGlobal)
                             }
                         )

@@ -12,8 +12,8 @@ android {
         applicationId = "com.vietphrase.browser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.2.1"
+        versionCode = 3
+        versionName = "2.3.0-rc1"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -37,7 +37,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -83,5 +84,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("androidx.webkit:webkit:1.13.0")
 
+    testImplementation("junit:junit:4.13.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

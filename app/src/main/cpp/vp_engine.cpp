@@ -182,6 +182,48 @@ std::string VietPhraseEngine::toSimplified(const std::string& inputUtf8) const {
     return t2s_.convert(inputUtf8);
 }
 
+std::string VietPhraseEngine::toHanViet(const std::string& inputUtf8) const {
+    std::shared_lock<std::shared_mutex> lock(mutex_);
+    if (inputUtf8.empty() || !phienAm_.isLoaded()) return "";
+    std::string simp = t2s_.convert(inputUtf8);
+    const auto* bytes = reinterpret_cast<const uint8_t*>(simp.data());
+    size_t len = simp.size();
+    size_t pos = 0;
+    std::string out;
+    out.reserve(simp.size() * 2);
+
+    while (pos < len) {
+        size_t start = pos;
+        uint32_t cp = nextCodepoint(bytes, len, pos);
+        size_t charLen = pos - start;
+        bool isHanzi = (cp >= 0x4E00 && cp <= 0x9FFF) ||
+                       (cp >= 0x3400 && cp <= 0x4DBF) ||
+                       (cp >= 0xF900 && cp <= 0xFAFF);
+        if (!isHanzi) {
+            if ((cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || (cp >= '0' && cp <= '9')) {
+                out.push_back(static_cast<char>(cp));
+            }
+            continue;
+        }
+        std::string found;
+        phienAm_.commonPrefixSearch(bytes + start, charLen, [&](size_t matchLen, const SenseView& view) {
+            if (matchLen == charLen && view.senseCount > 0) {
+                found = view.sense(0);
+            }
+        });
+        if (!found.empty()) {
+            // Strip any secondary slash-separated meanings just in case
+            size_t slash = found.find('/');
+            if (slash != std::string::npos) {
+                found.resize(slash);
+            }
+            if (!out.empty() && out.back() != ' ') out.push_back(' ');
+            out.append(found);
+        }
+    }
+    return out;
+}
+
 std::string VietPhraseEngine::getStatsJson() const {
     std::shared_lock<std::shared_mutex> lock(mutex_);
     std::ostringstream oss;

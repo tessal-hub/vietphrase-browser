@@ -12,7 +12,11 @@
 #include <fstream>
 #include <unordered_map>
 #include <unordered_set>
+#ifdef __ANDROID__
 #include <android/log.h>
+#else
+#include <cstdio>
+#endif
 
 namespace vp {
 
@@ -352,6 +356,7 @@ int64_t compileTxtToVpd(const std::string& txtPath, const std::string& vpdPath, 
 
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - t0).count();
+#ifdef __ANDROID__
     __android_log_print(
         ANDROID_LOG_INFO, "VP2Compiler",
         "COMPILED %s entries=%u nodes=%u datMB=%.2f poolMB=%.2f ms=%lld",
@@ -360,6 +365,16 @@ int64_t compileTxtToVpd(const std::string& txtPath, const std::string& vpdPath, 
         hdr.poolByteSize / (1024.0 * 1024.0),
         static_cast<long long>(ms)
     );
+#else
+    std::fprintf(
+        stderr,
+        "[VP2Compiler] COMPILED %s entries=%u nodes=%u datMB=%.2f poolMB=%.2f ms=%lld\n",
+        vpdPath.c_str(), entryCount, hdr.datUnitCount,
+        (hdr.datUnitCount * sizeof(DatNode)) / (1024.0 * 1024.0),
+        hdr.poolByteSize / (1024.0 * 1024.0),
+        static_cast<long long>(ms)
+    );
+#endif
 
     return static_cast<int64_t>(entryCount);
 }

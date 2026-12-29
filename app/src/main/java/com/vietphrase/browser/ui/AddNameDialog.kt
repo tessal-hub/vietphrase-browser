@@ -52,6 +52,8 @@ fun AddNameDialog(
     storyPrefix: String,
     tokenChips: List<AlignedSpan> = emptyList(),
     defaultGlobalScope: Boolean = false,
+    hanVietLookup: (String) -> String = { "" },
+    onMineAnkiCard: ((wordZh: String, pinyin: String, hanViet: String, meaningVi: String) -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (zhKey: String, viValue: String, saveAsGlobal: Boolean) -> Unit
 ) {
@@ -246,15 +248,37 @@ fun AddNameDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (zhText.isNotBlank() && PinyinHelper.isSupported) {
-                    val zhPinyin = remember(zhText) { PinyinHelper.toPinyin(zhText) }
-                    if (zhPinyin.isNotBlank()) {
-                        Text(
-                            text = "Pinyin: $zhPinyin",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.primary
-                        )
+                val zhPinyin = remember(zhText) {
+                    if (zhText.isNotBlank() && PinyinHelper.isSupported) PinyinHelper.toPinyin(zhText) else ""
+                }
+                val zhHanViet = remember(zhText) {
+                    if (zhText.isNotBlank()) hanVietLookup(zhText) else ""
+                }
+                if (zhPinyin.isNotBlank() || zhHanViet.isNotBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.surfaceVariant)
+                            .border(1.dp, colors.outlineVariant, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (zhPinyin.isNotBlank()) {
+                            Text(
+                                text = "Pinyin: $zhPinyin",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.primary
+                            )
+                        }
+                        if (zhHanViet.isNotBlank()) {
+                            Text(
+                                text = "Hán–Việt: $zhHanViet",
+                                fontSize = 12.sp,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
                     }
                 }
                 OutlinedTextField(
@@ -264,6 +288,21 @@ fun AddNameDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (onMineAnkiCard != null) {
+                    OutlinedButton(
+                        onClick = {
+                            if (zhText.isNotBlank() && viText.isNotBlank()) {
+                                onMineAnkiCard(zhText.trim(), zhPinyin, zhHanViet, viText.trim())
+                            }
+                        },
+                        enabled = zhText.isNotBlank() && viText.isNotBlank(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 44.dp)
+                    ) {
+                        Text("+ Lưu thẻ Anki (từ + câu gốc + nghĩa)", fontSize = 12.sp)
+                    }
+                }
             }
         },
         confirmButton = {

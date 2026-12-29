@@ -45,6 +45,7 @@ public:
     int loadLuatNhan(const std::string& txtPath);
     int loadT2S(const std::string& txtPath);
     std::string toSimplified(const std::string& inputUtf8) const;
+    std::string toHanViet(const std::string& inputUtf8) const;
     int setStoryNames(const std::vector<std::pair<std::string, std::string>>& pairs);
     void clearStoryNames();
 

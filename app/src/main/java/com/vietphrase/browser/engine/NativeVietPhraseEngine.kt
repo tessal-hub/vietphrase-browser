@@ -101,6 +101,13 @@ class NativeVietPhraseEngine {
     fun toSimplified(text: String): String =
         if (text.isEmpty()) "" else nativeToSimplified(text)
 
+    external fun nativeToHanViet(
+        text: String
+    ): String
+
+    fun toHanViet(text: String): String =
+        if (text.isBlank()) "" else nativeToHanViet(text)
+
     external fun nativeSetStoryNames(
         keys: Array<String>,
         values: Array<String>

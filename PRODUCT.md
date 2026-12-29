@@ -5,24 +5,24 @@
 product
 
 ## Users
-Vietnamese web-novel readers who read raw Chinese novel sites directly on Android phones (often one-handed, in long sessions and at night), switching between fast offline VietPhrase translation, local on-device AI translation (HY-MT1.5 GGUF), and custom per-story Name glossaries.
+Vietnamese learners of Chinese (self-learners, students, and bilingual readers) who want to practice extensive reading on real Chinese web pages, encyclopedias, articles, and stories directly on Android phones — switching smoothly between Vietnamese–Chinese bilingual comparison, fast offline dictionary lookup, local on-device AI translation (`HY-MT1.5` GGUF), and personal vocabulary glossaries.
 
 ## Product Purpose
-Provide a fast, ad-free mini browser and distraction-free offline reader that translates Chinese web novels cleanly without servers, VPNs, or cloud API costs. Success means the interface disappears during reading while quick dictionary/Name fixes, chapter navigation, TTS, and offline AI stay one tap away.
+Provide a distraction-free, ad-free mini browser and **bilingual Vietnamese–Chinese reading tool** that helps Vietnamese learners understand real Chinese text offline without servers, VPNs, or paid APIs. Success means learners can read naturally, compare original Hanzi alongside Vietnamese meaning, tap to inspect word-by-word segmentation, and save custom vocabulary in seconds.
 
 ## Brand Personality
-Quiet, uncluttered, reading-first ("Gọn gàng, Tĩnh lặng, Đáng tin cậy"). Inspired by Kindle and Readwise Reader: calm typography, earned familiarity, zero visual noise competing with the prose.
+Quiet, uncluttered, learning-first ("Gọn gàng, Tĩnh lặng, Dễ học"). Inspired by Kindle and Readwise Reader: calm typography, earned familiarity, zero visual noise competing with the text.
 
 ## Anti-references
-- Cluttered pirate novel sites (popups, blinking badges, crowded chrome, noisy banners).
+- Cluttered ad-heavy web pages (popups, blinking badges, crowded chrome, noisy banners).
 - Generic AI-generated UI tropes (nested cards inside cards, decorative gradients, glowing glassmorphism, inconsistent stock purple mixed with custom dark surfaces).
 - Developer debug clutter leaking into primary reader navigation.
 
 ## Design Principles
-1. **Prose comes first**: Chrome recedes when reading; controls appear smoothly without shifting text layout.
-2. **One unified visual language**: Browser, Reader, Library sheet, and Name dialogs share one cohesive token system instead of mixing stock Material purple with hard-coded dark teal.
+1. **Reading & comprehension come first**: Chrome recedes when reading; bilingual original text and Vietnamese translation align cleanly per paragraph.
+2. **One unified visual language**: Browser, Reader, Library sheet, and Vocabulary dialogs share one cohesive token system instead of mixing stock Material purple with hard-coded dark teal.
 3. **Effortless night & long-session ergonomics**: Comfortable contrast across Light, Sepia, Dark, and AMOLED themes, generous touch targets for one-handed use, and calm typographic rhythm.
-4. **Honest, quiet feedback**: Status, offline AI progress, and dictionary counts stay concise and never obscure the chapter text.
+4. **Honest, quiet feedback**: Status, offline AI progress, and dictionary counts stay concise and never obscure the text.
 
 ## Accessibility & Inclusion
 - Target WCAG 2.1 AA across all themes (body & UI text ≥ 4.5:1; large text & icons ≥ 3:1), including tinted Sepia/Light chips and dark-mode semantic badges.

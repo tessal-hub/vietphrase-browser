@@ -63,6 +63,8 @@ import com.vietphrase.browser.data.GlobalOverrideEntry
 import com.vietphrase.browser.data.HistoryItem
 import com.vietphrase.browser.data.StoryNameEntry
 import com.vietphrase.browser.data.StoryProfile
+import com.vietphrase.browser.data.WebDavConfig
+import com.vietphrase.browser.data.WebDavSyncManager
 import com.vietphrase.browser.engine.AiConfigStore
 import com.vietphrase.browser.engine.AiPolishConfig
 import com.vietphrase.browser.engine.AlignedResult
@@ -91,6 +93,9 @@ import com.vietphrase.browser.engine.NativeVietPhraseEngine
 import com.vietphrase.browser.engine.PinyinHelper
 import com.vietphrase.browser.engine.RemoteAiPolisher
 import com.vietphrase.browser.engine.TestCaseResult
+import com.vietphrase.browser.engine.ThermalGuard
+import com.vietphrase.browser.service.TtsPronunciationStore
+import androidx.lifecycle.ViewModelProvider
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import com.vietphrase.browser.service.TtsPlaybackBus
@@ -112,6 +117,7 @@ class MainActivity : ComponentActivity() {
     private val adBlockEngine by lazy { AdBlockEngine(applicationContext) }
     private val siteRuleRegistry by lazy { SiteRuleRegistry(applicationContext) }
     private val repo by lazy { BrowserRepository(applicationContext) }
+    private val vm by lazy { ViewModelProvider(this)[BrowserViewModel::class.java] }
 
     override fun onDestroy() {
         localLlama.unloadModel()
@@ -662,7 +668,9 @@ class MainActivity : ComponentActivity() {
                                 preset = preset,
                                 storyNamesHint = hintNames,
                                 chunkSize = 1,
-                                cancelFlag = polishCancelFlag
+                                cancelFlag = polishCancelFlag,
+                                thermalLevelProvider = { ThermalGuard.currentLevel(applicationContext) },
+                                onThermalNotice = { notice -> polishStatus = notice }
                             ) { updated, done, total, bindings ->
                                 readerArticle = (readerArticle ?: art).copy(polishedParagraphs = updated)
                                 readerUseAi = true
@@ -916,9 +924,13 @@ class MainActivity : ComponentActivity() {
                 var batchDownloading by remember { mutableStateOf(false) }
                 var batchStatusText by remember { mutableStateOf("") }
                 var batchProgress by remember { mutableFloatStateOf(0f) }
-                var savedBatchChapterCount by remember { mutableIntStateOf(0) }
+                var savedBatchChapterCount by remember { mutableIntStateOf(vm.savedBatchChapterCount) }
                 val batchCancelFlag = remember { AtomicBoolean(false) }
                 var siteRuleCount by remember { mutableIntStateOf(siteRuleRegistry.ruleCount) }
+                var isFullPackInstalled by remember { mutableStateOf(DictionaryBootstrap.isFullPackInstalled(applicationContext)) }
+                var ttsPronunciationRules by remember { mutableStateOf(TtsPronunciationStore.loadRules(applicationContext)) }
+                var webDavConfig by remember { mutableStateOf(WebDavSyncManager.loadConfig(applicationContext)) }
+                var webDavStatus by remember { mutableStateOf("") }
 
                 LaunchedEffect(readerArticle?.pageUrl, activeNameEntries.size) {
                     val art = readerArticle
@@ -1485,6 +1497,10 @@ class MainActivity : ComponentActivity() {
                             importStatusMessage = importStatusMessage,
                             importProgress = importProgress,
                             siteRuleCount = siteRuleCount,
+                            isFullPackInstalled = isFullPackInstalled,
+                            ttsPronunciationRules = ttsPronunciationRules,
+                            webDavConfig = webDavConfig,
+                            webDavStatus = webDavStatus,
                             batchDownloading = batchDownloading,
                             batchStatusText = batchStatusText,
                             batchProgress = batchProgress,
@@ -1505,6 +1521,76 @@ class MainActivity : ComponentActivity() {
                             },
                             onImportBackupJson = {
                                 importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            },
+                            onSaveWebDavConfig = { cfg ->
+                                webDavConfig = cfg
+                                WebDavSyncManager.saveConfig(applicationContext, cfg)
+                                webDavStatus = "Đã lưu cấu hình WebDAV cục bộ"
+                            },
+                            onWebDavPush = { cfg ->
+                                webDavConfig = cfg
+                                WebDavSyncManager.saveConfig(applicationContext, cfg)
+                                webDavStatus = "Đang đẩy sao lưu lên WebDAV..."
+                                scope.launch {
+                                    val json = repo.exportFullBackupJson()
+                                    val res = WebDavSyncManager.uploadJson(cfg, json)
+                                    webDavStatus = res.getOrElse { "Lỗi: ${it.message}" }
+                                }
+                            },
+                            onWebDavPull = { cfg ->
+                                webDavConfig = cfg
+                                WebDavSyncManager.saveConfig(applicationContext, cfg)
+                                webDavStatus = "Đang tải sao lưu từ WebDAV..."
+                                scope.launch {
+                                    val res = WebDavSyncManager.downloadJson(cfg)
+                                    val raw = res.getOrNull()
+                                    if (raw.isNullOrBlank()) {
+                                        webDavStatus = "Lỗi: ${res.exceptionOrNull()?.message ?: "file trống"}"
+                                    } else {
+                                        runCatching {
+                                            val imp = repo.importFullBackupJson(raw)
+                                            refreshLibraryLists()
+                                            applyProfileAndOverridesToEngine(activeProfile ?: repo.findMatchingProfile(browserState.currentUrl))
+                                            webDavStatus = "Đã khôi phục ${imp.profiles} truyện & ${imp.names} Name từ WebDAV!"
+                                        }.onFailure {
+                                            webDavStatus = "JSON từ WebDAV không hợp lệ"
+                                        }
+                                    }
+                                }
+                            },
+                            onDownloadFullPack = {
+                                importInProgress = true
+                                importProgress = 0.05f
+                                importStatusMessage = "Đang chuẩn bị tải bộ từ điển FULL (8.1 MB)..."
+                                scope.launch {
+                                    val rep = DictionaryBootstrap.downloadAndInstallFullPack(
+                                        context = applicationContext,
+                                        engine = engine
+                                    ) { msg, prog ->
+                                        importStatusMessage = msg
+                                        importProgress = prog
+                                    }
+                                    importInProgress = false
+                                    isFullPackInstalled = DictionaryBootstrap.isFullPackInstalled(applicationContext)
+                                    if (rep.loaded) {
+                                        bootstrap = rep
+                                        dictSourceLabel = rep.sourceLabel
+                                        importStatusMessage = "Đã cài bộ FULL (${rep.stats.vpEntries} mục VP)!"
+                                        refreshPlayground(playgroundInput)
+                                    } else {
+                                        importStatusMessage = rep.error ?: "Tải bộ FULL thất bại"
+                                    }
+                                }
+                            },
+                            onSaveTtsRule = { from, to ->
+                                TtsPronunciationStore.saveRule(applicationContext, from, to)
+                                ttsPronunciationRules = TtsPronunciationStore.loadRules(applicationContext)
+                                TtsPlaybackService.reloadPronunciation(applicationContext)
+                            },
+                            onDeleteTtsRule = { from ->
+                                TtsPronunciationStore.deleteRule(applicationContext, from)
+                                ttsPronunciationRules = TtsPronunciationStore.loadRules(applicationContext)
+                                TtsPlaybackService.reloadPronunciation(applicationContext)
                             },
                             onStartBatchDownload = { maxCh ->
                                 val startUrl = (readerArticle?.pageUrl?.takeIf { it.isNotBlank() }

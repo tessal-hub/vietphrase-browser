@@ -25,8 +25,11 @@
 # Keep data models & Room/SQLite persistence classes
 -keep class com.vietphrase.browser.data.** { *; }
 
-# Keep foreground TTS service
+# Keep foreground TTS service & ViewModel
 -keep class com.vietphrase.browser.service.TtsPlaybackService { *; }
+-keep class com.vietphrase.browser.BrowserViewModel {
+    public <init>(android.app.Application);
+}
 
 # Keep Kotlin reflection / metadata / Compose debugging hints clean
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod

@@ -29,7 +29,8 @@ Mở trực tiếp trang web tiếng Trung (bách khoa, bài viết, tài liệu
 - **Tự động chuyển Phồn thể → Giản thể (`T2S`):**
   - Lõi C++ tích hợp sẵn bảng **`T2S` (2.965 ký tự)** giúp người học đọc hiểu mượt cả tài liệu **Giản thể** (Đại lục) lẫn **Phồn thể** (Đài Loan) — đồng thời tự chuẩn hoá trước khi khớp từ điển & AI.
 - **Lõi tra từ & dịch cấu trúc VietPhrase 2.2 (C++ NDK):**
-  - Đóng gói sẵn bộ từ điển **FULL 628.665 mục VietPhrase**, **186.584 Names**, **17.053 âm Hán–Việt**, **39 Luật Nhân** qua **`mmap`** — khởi động `~10 ms`, dịch `3.000` chữ trong **`~4.5 ms`**, tiết kiệm RAM.
+  - Tách riêng gói từ điển **`full_pack.zip` (8.1 MB · 628.665 mục VietPhrase, 186.584 Names, 17.053 âm Hán–Việt, 39 Luật Nhân)** sang tải theo nhu cầu từ GitHub Releases (`dict-pack-v5`), giúp APK Release R8 **chỉ còn `~7 MB`**! Bộ từ điển cơ bản tích hợp sẵn chạy ngay tức thì; trong **`Tủ → Từ điển`** bấm **1 chạm tải bộ FULL** (hoặc import bộ QuickTranslator `.zip`/`.txt` ngoài).
+  - Sau khi biên dịch sang **`mmap`**, khởi động `~10 ms`, dịch `3.000` chữ trong **`~3.5–4.5 ms`**, tiết kiệm RAM.
   - Phân đoạn **Viterbi DP**, đảo cấu trúc câu hiện đại (`的时候 → khi`, `的`, `比...更加...`, `最+Adj`, `却` theo ngữ cảnh), hỗ trợ import bộ từ điển QuickTranslator `.zip` / `.txt` (UTF-8 / UTF-16LE).
 - **AI dịch ngữ cảnh Offline (`llama.cpp` GGUF — tuỳ chọn):**
   - Chạy hoàn toàn trên điện thoại (`libvp_llama.so` nạp lười khi bạn bấm `Dịch AI`) để giải thích mượt các câu khó/văn viết mà dịch máy thô chưa tự nhiên.
@@ -39,14 +40,16 @@ Mở trực tiếp trang web tiếng Trung (bách khoa, bài viết, tài liệu
     - **`Qwen2.5-3B-Instruct (Q4_K_M)`** — từ [`Qwen/Qwen2.5-3B-Instruct-GGUF`](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF) *(cho máy RAM 8 GB+)*.
   - Cũng hỗ trợ **Gemini** và **OpenAI-compatible API** nếu muốn dùng online.
 - **Luyện nghe thụ động & Trải nghiệm đọc tập trung:**
-  - Đọc giọng nói chạy nền (`MediaPlayback` + hẹn giờ tắt `15 / 30 / 60` phút + chỉnh tốc độ).
+  - Đọc giọng nói chạy nền (`MediaPlayback` + **`MediaSession` điều khiển tai nghe Bluetooth** + hẹn giờ tắt `15 / 30 / 60` phút + **từ điển sửa phát âm TTS** cho tên riêng/từ viết tắt).
+  - **Thermal Guard tự động giảm nhiệt** (`PowerManager.currentThermalStatus`) tự nghỉ ngắn khi máy ấm/nóng lúc dịch AI offline.
+  - **Đồng bộ WebDAV** (`Nextcloud / OwnCloud / Koofr / NAS`) lưu/khôi phục `Names`, dấu trang và tiến độ đọc trong **`Tủ → Tủ truyện`**.
   - 4 màu nền giấy đạt chuẩn **WCAG 2.1 AA** (`Sáng`, `Sepia`, `Tối`, `AMOLED`), giới hạn độ rộng dòng `640dp`, lật trang bằng phím âm lượng.
   - Tích hợp **AdBlock cosmetic CSS** (`adblock_cosmetic.css` chặn banner chen giữa, popup, nút tải app giả), **Site Rules JSON động** (`site_rules.json` cho phép nạp rule tùy chỉnh không cần cài lại APK), bẻ khoá chống copy (`user-select: none`), lọc dòng quảng cáo rác (`记住网址`, `本章未完`, URL thừa...), tải trước trang sau, và đa tab (1–5 tab).
 - **Tải offline hàng loạt & Xuất sách `.EPUB` / `.TXT`:**
   - Trong **Tủ → Tủ truyện**, tải liên tiếp **10 / 25 / 50 chương** lưu cục bộ và xuất thẳng ra **EPUB 3** hoặc **UTF-8 TXT** (hỗ trợ cả bản đơn ngữ Việt lẫn **song ngữ Trung–Việt** cho Moon+ Reader, KOReader, Kindle, Calibre).
 - **APK gọn nhẹ (R8 shrinking) & Kiểm thử tự động (CI):**
-  - Bản Release bật **R8 + resource shrinking** với keep rules đầy đủ cho JNI (`NativeVietPhraseEngine`, `LocalLlamaEngine`), `@JavascriptInterface`, và dữ liệu → dung lượng giảm ~40% (**`25.1 MB → ~15.1 MB`**).
-  - Kèm **C++ host regression tests (CTest)**, **JVM unit tests (JUnit)** và **GitHub Actions CI** (`.github/workflows/android-ci.yml`).
+  - Bản Release bật **R8 + resource shrinking** kèm tách `full_pack.zip` tải on-demand → dung lượng APK giảm từ **`25.1 MB` → `~7 MB`**!
+  - Kèm **C++ host regression tests (CTest)**, **10 JVM unit tests (JUnit)** và **GitHub Actions CI** (`.github/workflows/android-ci.yml`).
 
 ---
 

@@ -134,9 +134,9 @@ int main() {
     std::string hv = engine.toHanViet("林動山峰");
     check(hv == "lâm động sơn phong", "toHanViet per-char with T2S", hv);
 
-    // Viterbi + SyntaxRewriter (的 inversion with adjective)
+    // Viterbi + SyntaxRewriter (的 inversion with adjective; sentence-start capitalization allowed)
     std::string out1 = engine.convertText("古老的山峰", v2Flags);
-    check(contains(out1, "ngọn núi cổ xưa"), "SyntaxRewriter adj 的 inversion", out1);
+    check(contains(out1, "Ngọn núi cổ xưa") || contains(out1, "ngọn núi cổ xưa"), "SyntaxRewriter adj 的 inversion", out1);
 
     // GlobalName priority vs overlap (林动 vs 林中)
     std::string out2 = engine.convertText("林中林动", v2Flags);

@@ -25,6 +25,7 @@ import com.vietphrase.browser.data.GlobalOverrideEntry
 import com.vietphrase.browser.data.HistoryItem
 import com.vietphrase.browser.data.StoryNameEntry
 import com.vietphrase.browser.data.StoryProfile
+import com.vietphrase.browser.data.WebDavConfig
 import com.vietphrase.browser.engine.AiPolishConfig
 import com.vietphrase.browser.engine.DictLayerType
 import com.vietphrase.browser.engine.EngineStats
@@ -57,6 +58,10 @@ fun LibrarySheet(
     importStatusMessage: String,
     importProgress: Float,
     siteRuleCount: Int = 0,
+    isFullPackInstalled: Boolean = false,
+    ttsPronunciationRules: Map<String, String> = emptyMap(),
+    webDavConfig: WebDavConfig = WebDavConfig(),
+    webDavStatus: String = "",
     batchDownloading: Boolean = false,
     batchStatusText: String = "",
     batchProgress: Float = 0f,
@@ -65,6 +70,9 @@ fun LibrarySheet(
     onContinueStory: (StoryProfile) -> Unit,
     onExportBackupJson: () -> Unit,
     onImportBackupJson: () -> Unit,
+    onSaveWebDavConfig: (WebDavConfig) -> Unit = {},
+    onWebDavPush: (WebDavConfig) -> Unit = {},
+    onWebDavPull: (WebDavConfig) -> Unit = {},
     onStartBatchDownload: (maxChapters: Int) -> Unit = {},
     onCancelBatchDownload: () -> Unit = {},
     onExportEpub: () -> Unit = {},
@@ -89,6 +97,9 @@ fun LibrarySheet(
     onImportZip: () -> Unit,
     onImportSingleLayer: (DictLayerType) -> Unit,
     onRestoreSampleDicts: () -> Unit,
+    onDownloadFullPack: () -> Unit = {},
+    onSaveTtsRule: (from: String, to: String) -> Unit = { _, _ -> },
+    onDeleteTtsRule: (from: String) -> Unit = {},
     onImportSiteRulesJson: () -> Unit = {},
     onOpenLab: () -> Unit = {},
     onOpenUrl: (String) -> Unit,
@@ -142,12 +153,17 @@ fun LibrarySheet(
                     batchStatusText = batchStatusText,
                     batchProgress = batchProgress,
                     savedBatchChapterCount = savedBatchChapterCount,
+                    webDavConfig = webDavConfig,
+                    webDavStatus = webDavStatus,
                     onContinueStory = { p ->
                         onContinueStory(p)
                         onDismiss()
                     },
                     onExportBackupJson = onExportBackupJson,
                     onImportBackupJson = onImportBackupJson,
+                    onSaveWebDavConfig = onSaveWebDavConfig,
+                    onWebDavPush = onWebDavPush,
+                    onWebDavPull = onWebDavPull,
                     onStartBatchDownload = onStartBatchDownload,
                     onCancelBatchDownload = onCancelBatchDownload,
                     onExportEpub = onExportEpub,
@@ -183,6 +199,8 @@ fun LibrarySheet(
                     importStatusMessage = importStatusMessage,
                     importProgress = importProgress,
                     siteRuleCount = siteRuleCount,
+                    isFullPackInstalled = isFullPackInstalled,
+                    ttsPronunciationRules = ttsPronunciationRules,
                     onToggleSyntaxRewrite = onToggleSyntaxRewrite,
                     onToggleLuatNhan = onToggleLuatNhan,
                     onSaveAiConfig = onSaveAiConfig,
@@ -195,6 +213,9 @@ fun LibrarySheet(
                     onImportZip = onImportZip,
                     onImportSingleLayer = onImportSingleLayer,
                     onRestoreSampleDicts = onRestoreSampleDicts,
+                    onDownloadFullPack = onDownloadFullPack,
+                    onSaveTtsRule = onSaveTtsRule,
+                    onDeleteTtsRule = onDeleteTtsRule,
                     onImportSiteRulesJson = onImportSiteRulesJson,
                     onOpenLab = onOpenLab
                 )

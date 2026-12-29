@@ -8,6 +8,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -70,6 +73,13 @@ class TtsPlaybackService : Service() {
         const val ACTION_CYCLE_SPEED = "com.vietphrase.browser.tts.CYCLE_SPEED"
         const val ACTION_CYCLE_SLEEP = "com.vietphrase.browser.tts.CYCLE_SLEEP"
         const val ACTION_UPDATE_PARAGRAPHS = "com.vietphrase.browser.tts.UPDATE_PARAGRAPHS"
+        const val ACTION_RELOAD_PRONUNCIATION = "com.vietphrase.browser.tts.RELOAD_PRONUNCIATION"
+
+        fun reloadPronunciation(context: Context) {
+            if (!TtsPlaybackBus.state.value.isPlaying && !TtsPlaybackBus.state.value.isPaused) return
+            val intent = Intent(context, TtsPlaybackService::class.java).setAction(ACTION_RELOAD_PRONUNCIATION)
+            context.startService(intent)
+        }
 
         fun startPlayback(
             context: Context,
@@ -119,6 +129,8 @@ class TtsPlaybackService : Service() {
     private var sleepJob: Job? = null
 
     private var tts: TextToSpeech? = null
+    private var mediaSession: MediaSession? = null
+    private var pronunciationRules: Map<String, String> = emptyMap()
     private var ttsReady = false
     private var startWhenReady = false
 
@@ -136,6 +148,8 @@ class TtsPlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        pronunciationRules = TtsPronunciationStore.loadRules(applicationContext)
+        initMediaSession()
         tts = TextToSpeech(applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 val res = tts?.setLanguage(Locale.forLanguageTag("vi-VN"))
@@ -187,6 +201,7 @@ class TtsPlaybackService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
+                pronunciationRules = TtsPronunciationStore.loadRules(applicationContext)
                 chapterTitle = PendingTtsPayload.chapterTitle.ifBlank { "Đang đọc truyện" }
                 paragraphs = PendingTtsPayload.paragraphs
                 currentIndex = PendingTtsPayload.startIndex.coerceIn(0, (paragraphs.size - 1).coerceAtLeast(0))
@@ -248,6 +263,10 @@ class TtsPlaybackService : Service() {
                 setSleepTimer(nextMin)
             }
 
+            ACTION_RELOAD_PRONUNCIATION -> {
+                pronunciationRules = TtsPronunciationStore.loadRules(applicationContext)
+            }
+
             ACTION_STOP -> {
                 stopEverything()
             }
@@ -288,11 +307,88 @@ class TtsPlaybackService : Service() {
             return
         }
         currentIndex = i
-        val text = paragraphs[i].trim()
+        val text = TtsPronunciationStore.applyRules(paragraphs[i].trim(), pronunciationRules)
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "vp_p_$i")
     }
 
+    private fun initMediaSession() {
+        mediaSession = MediaSession(this, "VietPhraseTtsSession").apply {
+            setCallback(object : MediaSession.Callback() {
+                override fun onPlay() {
+                    if (paragraphs.isNotEmpty()) {
+                        isPaused = false
+                        isPlaying = true
+                        publishState()
+                        updateNotification()
+                        if (ttsReady) speakIndex(currentIndex) else startWhenReady = true
+                    }
+                }
+
+                override fun onPause() {
+                    if (isPlaying) {
+                        isPaused = true
+                        isPlaying = false
+                        tts?.stop()
+                        publishState()
+                        updateNotification()
+                    }
+                }
+
+                override fun onStop() {
+                    stopEverything()
+                }
+
+                override fun onSkipToNext() {
+                    if (currentIndex + 1 < paragraphs.size) {
+                        currentIndex++
+                        if (isPlaying && !isPaused && ttsReady) speakIndex(currentIndex)
+                        publishState()
+                        updateNotification()
+                    }
+                }
+
+                override fun onSkipToPrevious() {
+                    if (paragraphs.isNotEmpty()) {
+                        currentIndex = (currentIndex - 1).coerceAtLeast(0)
+                        if (isPlaying && !isPaused && ttsReady) speakIndex(currentIndex)
+                        publishState()
+                        updateNotification()
+                    }
+                }
+            })
+            isActive = true
+        }
+    }
+
+    private fun updateMediaSessionState() {
+        val ms = mediaSession ?: return
+        val actions = PlaybackState.ACTION_PLAY or
+            PlaybackState.ACTION_PAUSE or
+            PlaybackState.ACTION_PLAY_PAUSE or
+            PlaybackState.ACTION_STOP or
+            PlaybackState.ACTION_SKIP_TO_NEXT or
+            PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        val pbState = when {
+            isPlaying && !isPaused -> PlaybackState.STATE_PLAYING
+            isPaused -> PlaybackState.STATE_PAUSED
+            else -> PlaybackState.STATE_STOPPED
+        }
+        ms.setPlaybackState(
+            PlaybackState.Builder()
+                .setActions(actions)
+                .setState(pbState, PlaybackState.PLAYBACK_POSITION_UNKNOWN, speechRate)
+                .build()
+        )
+        ms.setMetadata(
+            MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, chapterTitle.ifBlank { "VietPhrase TTS" })
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, "VietPhrase Browser")
+                .build()
+        )
+    }
+
     private fun publishState() {
+        updateMediaSessionState()
         TtsPlaybackBus.update {
             TtsPlaybackState(
                 isPlaying = isPlaying,
@@ -405,6 +501,9 @@ class TtsPlaybackService : Service() {
     override fun onDestroy() {
         sleepJob?.cancel()
         serviceScope.cancel()
+        mediaSession?.isActive = false
+        mediaSession?.release()
+        mediaSession = null
         tts?.stop()
         tts?.shutdown()
         tts = null

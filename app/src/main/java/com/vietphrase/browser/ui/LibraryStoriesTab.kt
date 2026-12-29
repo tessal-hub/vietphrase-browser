@@ -15,17 +15,24 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vietphrase.browser.data.StoryProfile
+import com.vietphrase.browser.data.WebDavConfig
 
 @Composable
 internal fun LibraryStoriesTab(
@@ -35,14 +42,25 @@ internal fun LibraryStoriesTab(
     batchStatusText: String,
     batchProgress: Float,
     savedBatchChapterCount: Int,
+    webDavConfig: WebDavConfig = WebDavConfig(),
+    webDavStatus: String = "",
     onContinueStory: (StoryProfile) -> Unit,
     onExportBackupJson: () -> Unit,
     onImportBackupJson: () -> Unit,
+    onSaveWebDavConfig: (WebDavConfig) -> Unit = {},
+    onWebDavPush: (WebDavConfig) -> Unit = {},
+    onWebDavPull: (WebDavConfig) -> Unit = {},
     onStartBatchDownload: (maxChapters: Int) -> Unit = {},
     onCancelBatchDownload: () -> Unit = {},
     onExportEpub: () -> Unit = {},
     onExportTxt: () -> Unit = {}
 ) {
+    var showWebDav by remember { mutableStateOf(false) }
+    var davUrl by remember(webDavConfig.serverUrl) { mutableStateOf(webDavConfig.serverUrl) }
+    var davUser by remember(webDavConfig.username) { mutableStateOf(webDavConfig.username) }
+    var davPass by remember(webDavConfig.password) { mutableStateOf(webDavConfig.password) }
+    var davFile by remember(webDavConfig.remoteFile) { mutableStateOf(webDavConfig.remoteFile) }
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -53,6 +71,84 @@ internal fun LibraryStoriesTab(
             }
             OutlinedButton(onClick = onImportBackupJson, modifier = Modifier.weight(1f)) {
                 Text("Khôi phục .json", fontSize = 12.sp)
+            }
+        }
+
+        // Expandable WebDAV sync block
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Đồng bộ WebDAV (Nextcloud / NAS)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                TextButton(onClick = { showWebDav = !showWebDav }) {
+                    Text(if (showWebDav) "Ẩn" else "Cấu hình", fontSize = 12.sp)
+                }
+            }
+            if (webDavStatus.isNotBlank()) {
+                Text(webDavStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
+            if (showWebDav) {
+                OutlinedTextField(
+                    value = davUrl,
+                    onValueChange = { davUrl = it },
+                    label = { Text("Server URL (vd: https://.../webdav/)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedTextField(
+                        value = davUser,
+                        onValueChange = { davUser = it },
+                        label = { Text("User") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = davPass,
+                        onValueChange = { davPass = it },
+                        label = { Text("Mật khẩu / App pw") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                OutlinedTextField(
+                    value = davFile,
+                    onValueChange = { davFile = it },
+                    label = { Text("Tên file backup") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onSaveWebDavConfig(WebDavConfig(davUrl, davUser, davPass, davFile)) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Lưu", fontSize = 12.sp) }
+                    Button(
+                        onClick = { onWebDavPush(WebDavConfig(davUrl, davUser, davPass, davFile)) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Đẩy lên", fontSize = 12.sp) }
+                    OutlinedButton(
+                        onClick = { onWebDavPull(WebDavConfig(davUrl, davUser, davPass, davFile)) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Tải về", fontSize = 12.sp) }
+                }
             }
         }
 

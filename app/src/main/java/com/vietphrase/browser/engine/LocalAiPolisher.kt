@@ -1,6 +1,7 @@
 package com.vietphrase.browser.engine
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -49,6 +50,8 @@ class LocalAiPolisher(
         storyNamesHint: List<Pair<String, String>> = emptyList(),
         chunkSize: Int = 1,
         cancelFlag: AtomicBoolean = AtomicBoolean(false),
+        thermalLevelProvider: () -> ThermalLevel = { ThermalLevel.NORMAL },
+        onThermalNotice: suspend (String) -> Unit = {},
         onChunkDone: suspend (
             updatedParagraphs: List<String>,
             doneChunks: Int,
@@ -79,6 +82,24 @@ class LocalAiPolisher(
             if (cancelFlag.get()) {
                 lastError = "Đã dừng theo yêu cầu"
                 break
+            }
+
+            if (c > 0) {
+                val tLevel = thermalLevelProvider()
+                val cooldownMs = ThermalGuard.recommendedCooldownMs(tLevel)
+                if (cooldownMs > 0L) {
+                    val notice = if (tLevel == ThermalLevel.SEVERE) {
+                        "Máy đang nóng, tạm nghỉ ${cooldownMs / 1000.0}s bảo vệ CPU..."
+                    } else {
+                        "Máy hơi ấm, tự nghỉ ngắn bảo vệ CPU..."
+                    }
+                    onThermalNotice(notice)
+                    delay(cooldownMs)
+                    if (cancelFlag.get()) {
+                        lastError = "Đã dừng theo yêu cầu"
+                        break
+                    }
+                }
             }
 
             val from = c * chunkSize

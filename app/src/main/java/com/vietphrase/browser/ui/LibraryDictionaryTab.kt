@@ -64,6 +64,8 @@ internal fun LibraryDictionaryTab(
     importStatusMessage: String,
     importProgress: Float,
     siteRuleCount: Int = 0,
+    isFullPackInstalled: Boolean = false,
+    ttsPronunciationRules: Map<String, String> = emptyMap(),
     onToggleSyntaxRewrite: (Boolean) -> Unit,
     onToggleLuatNhan: (Boolean) -> Unit,
     onSaveAiConfig: (AiPolishConfig) -> Unit,
@@ -76,6 +78,9 @@ internal fun LibraryDictionaryTab(
     onImportZip: () -> Unit,
     onImportSingleLayer: (DictLayerType) -> Unit,
     onRestoreSampleDicts: () -> Unit,
+    onDownloadFullPack: () -> Unit = {},
+    onSaveTtsRule: (from: String, to: String) -> Unit = { _, _ -> },
+    onDeleteTtsRule: (from: String) -> Unit = {},
     onImportSiteRulesJson: () -> Unit = {},
     onOpenLab: () -> Unit = {}
 ) {
@@ -87,6 +92,9 @@ internal fun LibraryDictionaryTab(
     var model by remember(aiConfig.model) { mutableStateOf(aiConfig.model) }
     var baseUrl by remember(aiConfig.baseUrl) { mutableStateOf(aiConfig.baseUrl) }
     var showModelGuide by remember { mutableStateOf(false) }
+    var showTtsRules by remember { mutableStateOf(false) }
+    var ttsFrom by remember { mutableStateOf("") }
+    var ttsTo by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -172,6 +180,17 @@ internal fun LibraryDictionaryTab(
         HorizontalDivider()
 
         Button(
+            onClick = onDownloadFullPack,
+            enabled = !importInProgress,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                if (isFullPackInstalled) "Cập nhật bộ FULL (8.1 MB · 628k mục)"
+                else "Tải bộ từ điển FULL (8.1 MB · 628k mục)"
+            )
+        }
+
+        OutlinedButton(
             onClick = onImportZip,
             enabled = !importInProgress,
             modifier = Modifier.fillMaxWidth()
@@ -209,7 +228,72 @@ internal fun LibraryDictionaryTab(
                 Text("Nhập Site Rules ($siteRuleCount)", fontSize = 12.sp)
             }
             TextButton(onClick = onRestoreSampleDicts, enabled = !importInProgress) {
-                Text("Khôi phục từ điển FULL", fontSize = 12.sp)
+                Text("Khôi phục bộ cơ bản", fontSize = 12.sp)
+            }
+        }
+
+        // Expandable TTS Pronunciation Dictionary
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Sửa phát âm TTS (${ttsPronunciationRules.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                TextButton(onClick = { showTtsRules = !showTtsRules }) {
+                    Text(if (showTtsRules) "Ẩn" else "Chỉnh sửa", fontSize = 12.sp)
+                }
+            }
+            if (showTtsRules) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = ttsFrom,
+                        onValueChange = { ttsFrom = it },
+                        label = { Text("Từ gốc") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = ttsTo,
+                        onValueChange = { ttsTo = it },
+                        label = { Text("Cách đọc") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            if (ttsFrom.isNotBlank() && ttsTo.isNotBlank()) {
+                                onSaveTtsRule(ttsFrom.trim(), ttsTo.trim())
+                                ttsFrom = ""
+                                ttsTo = ""
+                            }
+                        }
+                    ) { Text("Lưu", fontSize = 12.sp) }
+                }
+                ttsPronunciationRules.forEach { (k, v) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("$k  →  $v", fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { onDeleteTtsRule(k) }) {
+                            Text("Xóa", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
             }
         }
 

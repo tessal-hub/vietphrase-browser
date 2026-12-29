@@ -5,6 +5,8 @@ import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.zip.ZipInputStream
 
 data class BootstrapReport(
@@ -13,24 +15,36 @@ data class BootstrapReport(
     val compileMs: Long,
     val mmapLoadMs: Long,
     val stats: EngineStats,
-    val sourceLabel: String = "Bộ FULL QuickTranslator + OpenCC",
+    val sourceLabel: String = "Bộ cơ bản (tích hợp)",
     val error: String? = null
 )
 
 object DictionaryBootstrap {
     private const val DICT_VERSION = "v5_vp22_full_polish_2"
+    private const val SAMPLE_VERSION = "v5_vp22_lite_sample"
     const val PREFS_NAME = "vp_dict_prefs"
     const val KEY_VERSION = "sample_version"
     const val KEY_SOURCE_LABEL = "source_label"
+    const val FULL_PACK_DOWNLOAD_URL =
+        "https://github.com/tessal-hub/vietphrase-browser/releases/download/dict-pack-v5/full_pack.zip"
     private const val FULL_PACK_ASSET = "dict/full_pack.zip"
     private const val T2S_ASSET = "dict/ts_characters.txt"
+    private const val SAMPLE_VP_ASSET = "dict/sample_vietphrase.txt"
+    private const val SAMPLE_GN_ASSET = "dict/sample_global_names.txt"
+    private const val SAMPLE_PA_ASSET = "dict/sample_phienam.txt"
+    private const val SAMPLE_LN_ASSET = "dict/sample_luatnhan.txt"
 
     fun dictsDir(context: Context): File = File(context.filesDir, "dicts").apply { mkdirs() }
 
+    fun isFullPackInstalled(context: Context): Boolean {
+        val vpVpd = File(dictsDir(context), "vietphrase.vpd")
+        return vpVpd.exists() && vpVpd.length() > 2_000_000L
+    }
+
     fun getSourceLabel(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getString(KEY_SOURCE_LABEL, "Bộ FULL QuickTranslator + OpenCC")
-            ?: "Bộ FULL QuickTranslator + OpenCC"
+        return prefs.getString(KEY_SOURCE_LABEL, "Bộ cơ bản (tích hợp)")
+            ?: "Bộ cơ bản (tích hợp)"
     }
 
     fun setSourceLabel(context: Context, label: String) {
@@ -54,10 +68,8 @@ object DictionaryBootstrap {
         val t2sTxt = File(dictDir, "ts_characters.txt")
 
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val installedVersion = prefs.getString(KEY_VERSION, null)
-        val needCompile = forceRecompile ||
-            installedVersion != DICT_VERSION ||
-            !vpVpd.exists() || !gnVpd.exists() || !paVpd.exists() || !lnTxt.exists() || !t2sTxt.exists()
+        val allCompiledExist = vpVpd.exists() && gnVpd.exists() && paVpd.exists() && lnTxt.exists() && t2sTxt.exists()
+        val needCompile = forceRecompile || !allCompiledExist
 
         var compileMs = 0L
         if (needCompile) {
@@ -67,44 +79,46 @@ object DictionaryBootstrap {
                 mkdirs()
             }
             try {
-                onProgress("Đang copy bảng Phồn → Giản (OpenCC)...", 0.08f)
+                onProgress("Đang copy bảng Phồn → Giản (OpenCC)...", 0.10f)
                 copyAsset(context, T2S_ASSET, t2sTxt)
 
-                onProgress("Đang giải nén bộ từ điển FULL...", 0.18f)
-                var vpSrc: File? = null
-                var gnSrc: File? = null
-                var paSrc: File? = null
-                var lnSrc: File? = null
+                val hasBundledFull = runCatching {
+                    context.assets.open(FULL_PACK_ASSET).use { true }
+                }.getOrDefault(false)
 
-                context.assets.open(FULL_PACK_ASSET).use { raw ->
-                    ZipInputStream(raw).use { zis ->
-                        var entry = zis.nextEntry
-                        while (entry != null) {
-                            if (!entry.isDirectory) {
-                                val name = entry.name.substringAfterLast('/').substringAfterLast('\\')
-                                val lower = name.lowercase()
-                                val out = File(stageDir, name)
-                                out.outputStream().use { zis.copyTo(it) }
-                                when {
-                                    lower.contains("luatnhan") -> lnSrc = out
-                                    lower.contains("phienam") -> paSrc = out
-                                    lower.contains("name") -> gnSrc = out
-                                    lower.contains("vietphrase") -> vpSrc = out
-                                }
-                            }
-                            zis.closeEntry()
-                            entry = zis.nextEntry
-                        }
-                    }
+                val vpSrc: File
+                val gnSrc: File
+                val paSrc: File
+                val lnSrc: File
+                val installedLabel: String
+                val installedVer: String
+
+                if (hasBundledFull) {
+                    onProgress("Đang giải nén bộ từ điển FULL...", 0.22f)
+                    val extracted = extractPackZip(context.assets.open(FULL_PACK_ASSET), stageDir)
+                    vpSrc = extracted.vp ?: error("Thiếu VietPhrase.txt")
+                    gnSrc = extracted.gn ?: error("Thiếu Names.txt")
+                    paSrc = extracted.pa ?: error("Thiếu PhienAm.txt")
+                    lnSrc = extracted.ln ?: error("Thiếu LuatNhan.txt")
+                    installedLabel = "Bộ FULL QuickTranslator + OpenCC"
+                    installedVer = DICT_VERSION
+                } else {
+                    onProgress("Đang nạp bộ từ điển cơ bản tích hợp...", 0.25f)
+                    vpSrc = File(stageDir, "vietphrase.txt").also { copyAsset(context, SAMPLE_VP_ASSET, it) }
+                    gnSrc = File(stageDir, "names.txt").also { copyAsset(context, SAMPLE_GN_ASSET, it) }
+                    paSrc = File(stageDir, "phienam.txt").also { copyAsset(context, SAMPLE_PA_ASSET, it) }
+                    lnSrc = File(stageDir, "luatnhan.txt").also { copyAsset(context, SAMPLE_LN_ASSET, it) }
+                    installedLabel = "Bộ cơ bản (tích hợp) — Tải FULL để có 628k mục"
+                    installedVer = SAMPLE_VERSION
                 }
 
-                onProgress("Đang biên dịch VietPhrase (400k+ mục) → .vpd...", 0.42f)
-                val cVp = vpSrc?.let { engine.nativeCompileTxtToVpd(it.absolutePath, vpVpd.absolutePath, true) } ?: -1L
+                onProgress("Đang biên dịch VietPhrase → .vpd...", 0.45f)
+                val cVp = engine.nativeCompileTxtToVpd(vpSrc.absolutePath, vpVpd.absolutePath, true)
                 onProgress("Đang biên dịch Names chung → .vpd...", 0.68f)
-                val cGn = gnSrc?.let { engine.nativeCompileTxtToVpd(it.absolutePath, gnVpd.absolutePath, false) } ?: -1L
+                val cGn = engine.nativeCompileTxtToVpd(gnSrc.absolutePath, gnVpd.absolutePath, false)
                 onProgress("Đang biên dịch Phiên Âm → .vpd...", 0.84f)
-                val cPa = paSrc?.let { engine.nativeCompileTxtToVpd(it.absolutePath, paVpd.absolutePath, false) } ?: -1L
-                lnSrc?.copyTo(lnTxt, overwrite = true)
+                val cPa = engine.nativeCompileTxtToVpd(paSrc.absolutePath, paVpd.absolutePath, false)
+                lnSrc.copyTo(lnTxt, overwrite = true)
 
                 compileMs = SystemClock.elapsedRealtime() - t0
                 if (cVp < 0 || cGn < 0 || cPa < 0) {
@@ -120,13 +134,123 @@ object DictionaryBootstrap {
                 }
 
                 prefs.edit()
-                    .putString(KEY_VERSION, DICT_VERSION)
-                    .putString(KEY_SOURCE_LABEL, "Bộ FULL QuickTranslator + OpenCC")
+                    .putString(KEY_VERSION, installedVer)
+                    .putString(KEY_SOURCE_LABEL, installedLabel)
                     .apply()
+            } catch (t: Throwable) {
+                return@withContext BootstrapReport(
+                    loaded = false,
+                    recompiled = true,
+                    compileMs = SystemClock.elapsedRealtime() - t0,
+                    mmapLoadMs = 0,
+                    stats = EngineStats(),
+                    sourceLabel = getSourceLabel(context),
+                    error = t.message
+                )
             } finally {
                 stageDir.deleteRecursively()
             }
         }
+
+        loadCompiledAndReport(context, engine, needCompile, compileMs, onProgress)
+    }
+
+    suspend fun downloadAndInstallFullPack(
+        context: Context,
+        engine: NativeVietPhraseEngine,
+        url: String = FULL_PACK_DOWNLOAD_URL,
+        onProgress: (message: String, progress: Float) -> Unit = { _, _ -> }
+    ): BootstrapReport = withContext(Dispatchers.IO) {
+        val dictDir = dictsDir(context)
+        val vpVpd = File(dictDir, "vietphrase.vpd")
+        val gnVpd = File(dictDir, "global_names.vpd")
+        val paVpd = File(dictDir, "phienam.vpd")
+        val lnTxt = File(dictDir, "luatnhan.txt")
+        val t2sTxt = File(dictDir, "ts_characters.txt")
+
+        val t0 = SystemClock.elapsedRealtime()
+        val stageDir = File(context.cacheDir, "full_pack_dl").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val zipFile = File(stageDir, "full_pack.zip")
+        try {
+            onProgress("Đang kết nối GitHub Releases...", 0.04f)
+            downloadWithRedirects(url, zipFile) { bytesRead, total ->
+                val pct = if (total > 0) (bytesRead.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0.25f
+                val mb = "%.1f".format(bytesRead / (1024.0 * 1024.0))
+                val totalMb = if (total > 0) "/${"%.1f".format(total / (1024.0 * 1024.0))} MB" else " MB"
+                onProgress("Đang tải từ điển FULL ($mb$totalMb)...", 0.05f + pct * 0.45f)
+            }
+
+            onProgress("Đang giải nén bộ từ điển FULL...", 0.54f)
+            copyAsset(context, T2S_ASSET, t2sTxt)
+            val extracted = extractPackZip(zipFile.inputStream(), stageDir)
+            val vpSrc = extracted.vp ?: error("Thiếu VietPhrase.txt trong gói")
+            val gnSrc = extracted.gn ?: error("Thiếu Names.txt trong gói")
+            val paSrc = extracted.pa ?: error("Thiếu PhienAm.txt trong gói")
+            val lnSrc = extracted.ln ?: error("Thiếu LuatNhan.txt trong gói")
+
+            onProgress("Đang biên dịch VietPhrase (628k mục) → .vpd...", 0.64f)
+            val cVp = engine.nativeCompileTxtToVpd(vpSrc.absolutePath, vpVpd.absolutePath, true)
+            onProgress("Đang biên dịch Names chung → .vpd...", 0.78f)
+            val cGn = engine.nativeCompileTxtToVpd(gnSrc.absolutePath, gnVpd.absolutePath, false)
+            onProgress("Đang biên dịch Phiên Âm → .vpd...", 0.88f)
+            val cPa = engine.nativeCompileTxtToVpd(paSrc.absolutePath, paVpd.absolutePath, false)
+            lnSrc.copyTo(lnTxt, overwrite = true)
+
+            if (cVp < 0 || cGn < 0 || cPa < 0) {
+                return@withContext BootstrapReport(
+                    loaded = false,
+                    recompiled = true,
+                    compileMs = SystemClock.elapsedRealtime() - t0,
+                    mmapLoadMs = 0,
+                    stats = EngineStats(),
+                    sourceLabel = getSourceLabel(context),
+                    error = "Lỗi biên dịch: vp=$cVp gn=$cGn pa=$cPa"
+                )
+            }
+
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putString(KEY_VERSION, DICT_VERSION)
+                .putString(KEY_SOURCE_LABEL, "Bộ FULL QuickTranslator + OpenCC (GitHub Pack)")
+                .apply()
+
+            loadCompiledAndReport(
+                context,
+                engine,
+                recompiled = true,
+                compileMs = SystemClock.elapsedRealtime() - t0,
+                onProgress = onProgress
+            )
+        } catch (t: Throwable) {
+            BootstrapReport(
+                loaded = false,
+                recompiled = false,
+                compileMs = SystemClock.elapsedRealtime() - t0,
+                mmapLoadMs = 0,
+                stats = engine.getStats(),
+                sourceLabel = getSourceLabel(context),
+                error = "Lỗi tải bộ FULL: ${t.message ?: "không rõ"}"
+            )
+        } finally {
+            stageDir.deleteRecursively()
+        }
+    }
+
+    private fun loadCompiledAndReport(
+        context: Context,
+        engine: NativeVietPhraseEngine,
+        recompiled: Boolean,
+        compileMs: Long,
+        onProgress: (message: String, progress: Float) -> Unit
+    ): BootstrapReport {
+        val dictDir = dictsDir(context)
+        val vpVpd = File(dictDir, "vietphrase.vpd")
+        val gnVpd = File(dictDir, "global_names.vpd")
+        val paVpd = File(dictDir, "phienam.vpd")
+        val lnTxt = File(dictDir, "luatnhan.txt")
+        val t2sTxt = File(dictDir, "ts_characters.txt")
 
         onProgress("Đang ánh xạ mmap từ điển vào RAM...", 0.94f)
         val tLoad0 = SystemClock.elapsedRealtimeNanos()
@@ -140,15 +264,104 @@ object DictionaryBootstrap {
         val mmapLoadMs = (SystemClock.elapsedRealtimeNanos() - tLoad0) / 1_000_000L
         onProgress("Sẵn sàng!", 1f)
 
-        BootstrapReport(
+        return BootstrapReport(
             loaded = ok,
-            recompiled = needCompile,
+            recompiled = recompiled,
             compileMs = compileMs,
             mmapLoadMs = mmapLoadMs,
             stats = engine.getStats(),
             sourceLabel = getSourceLabel(context),
             error = if (ok) null else "nativeLoadLayers returned false"
         )
+    }
+
+    private data class ExtractedPack(
+        val vp: File? = null,
+        val gn: File? = null,
+        val pa: File? = null,
+        val ln: File? = null
+    )
+
+    private fun extractPackZip(input: java.io.InputStream, stageDir: File): ExtractedPack {
+        var vp: File? = null
+        var gn: File? = null
+        var pa: File? = null
+        var ln: File? = null
+        ZipInputStream(input).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory) {
+                    val name = entry.name.substringAfterLast('/').substringAfterLast('\\')
+                    val lower = name.lowercase()
+                    val out = File(stageDir, name)
+                    out.outputStream().use { zis.copyTo(it) }
+                    when {
+                        lower.contains("luatnhan") -> ln = out
+                        lower.contains("phienam") -> pa = out
+                        lower.contains("name") -> gn = out
+                        lower.contains("vietphrase") -> vp = out
+                    }
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        return ExtractedPack(vp, gn, pa, ln)
+    }
+
+    private fun downloadWithRedirects(
+        startUrl: String,
+        target: File,
+        onBytes: (read: Long, total: Long) -> Unit
+    ) {
+        var currentUrl = startUrl
+        var redirects = 0
+        while (redirects < 6) {
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty("User-Agent", "VietPhraseBrowser/2.4")
+            }
+            val code = conn.responseCode
+            if (code in 301..308) {
+                val loc = conn.getHeaderField("Location") ?: error("Redirect không có Location")
+                conn.disconnect()
+                currentUrl = loc
+                redirects++
+                continue
+            }
+            if (code !in 200..299) {
+                conn.disconnect()
+                error("HTTP $code")
+            }
+            val total = conn.contentLengthLong
+            try {
+                conn.inputStream.use { input ->
+                    target.outputStream().use { output ->
+                        val buf = ByteArray(16_384)
+                        var readTotal = 0L
+                        var lastEmit = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            output.write(buf, 0, n)
+                            readTotal += n
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastEmit >= 120L) {
+                                lastEmit = now
+                                onBytes(readTotal, total)
+                            }
+                        }
+                        onBytes(readTotal, total)
+                    }
+                }
+            } finally {
+                conn.disconnect()
+            }
+            return
+        }
+        error("Quá nhiều redirect")
     }
 
     private fun copyAsset(context: Context, assetPath: String, target: File) {

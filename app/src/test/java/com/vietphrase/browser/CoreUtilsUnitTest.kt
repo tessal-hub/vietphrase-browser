@@ -2,10 +2,14 @@ package com.vietphrase.browser
 
 import com.vietphrase.browser.browser.ReaderTextCleaner
 import com.vietphrase.browser.browser.SiteRuleRegistry
+import com.vietphrase.browser.data.WebDavSyncManager
 import com.vietphrase.browser.engine.AutoNerExtractor
 import com.vietphrase.browser.engine.ChapterExporter
 import com.vietphrase.browser.engine.ExportChapter
 import com.vietphrase.browser.engine.NativeVietPhraseEngine
+import com.vietphrase.browser.engine.ThermalGuard
+import com.vietphrase.browser.engine.ThermalLevel
+import com.vietphrase.browser.service.TtsPronunciationStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -143,5 +147,34 @@ class CoreUtilsUnitTest {
         assertTrue(text.contains("Sách Song Ngữ"))
         assertTrue(text.contains("你好"))
         assertTrue(text.contains("Xin chào"))
+    }
+
+    @Test
+    fun ttsPronunciation_appliesLongestKeyFirst() {
+        val rules = mapOf("Trường" to "Trừơng", "Trường An" to "Trường An Cổ Đô", "VP" to "Vê Pê")
+        val out = TtsPronunciationStore.applyRules("Ở Trường An đọc bằng VP", rules)
+        assertEquals("Ở Trường An Cổ Đô đọc bằng Vê Pê", out)
+    }
+
+    @Test
+    fun thermalGuard_scalesCooldownAndThreads() {
+        assertEquals(0L, ThermalGuard.recommendedCooldownMs(ThermalLevel.NORMAL))
+        assertEquals(650L, ThermalGuard.recommendedCooldownMs(ThermalLevel.MODERATE))
+        assertEquals(2500L, ThermalGuard.recommendedCooldownMs(ThermalLevel.SEVERE))
+        assertEquals(4, ThermalGuard.recommendedThreads(4, ThermalLevel.NORMAL))
+        assertEquals(3, ThermalGuard.recommendedThreads(4, ThermalLevel.MODERATE))
+        assertEquals(2, ThermalGuard.recommendedThreads(4, ThermalLevel.SEVERE))
+    }
+
+    @Test
+    fun webDavSync_buildsCleanTargetUrl() {
+        assertEquals(
+            "https://cloud.example.com/dav/vietphrase_sync.json",
+            WebDavSyncManager.buildTargetUrl("https://cloud.example.com/dav/", "vietphrase_sync.json")
+        )
+        assertEquals(
+            "https://cloud.example.com/dav/custom.json",
+            WebDavSyncManager.buildTargetUrl("https://cloud.example.com/dav/custom.json", "ignored.json")
+        )
     }
 }

@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-29T19:55:00+07:00",
+  "title": "Design System: VietPhrase Browser",
+  "extensions": {
+    "colorMeta": {
+      "jade-primary": {
+        "role": "primary",
+        "displayName": "Calm Jade",
+        "canonical": "#56C4B8",
+        "tonalRamp": ["#0B2624", "#123432", "#1A3836", "#23534E", "#358A81", "#56C4B8", "#8BE0D6", "#D6ECE8"]
+      },
+      "obsidian-surface": {
+        "role": "neutral",
+        "displayName": "Obsidian Surface",
+        "canonical": "#191E20",
+        "tonalRamp": ["#0E1112", "#121617", "#191E20", "#22292B", "#283134", "#2D3639", "#556160", "#9EACA9"]
+      },
+      "reader-sepia-bg": {
+        "role": "neutral",
+        "displayName": "Sepia Paper",
+        "canonical": "#F4ECD8",
+        "tonalRamp": ["#3A2F23", "#63523F", "#8E7B64", "#B5A38A", "#D4C6A8", "#E8DEC4", "#F4ECD8", "#FAF5E8"]
+      }
+    },
+    "typographyMeta": {
+      "reader-title": { "displayName": "Reader Chapter Title", "purpose": "Chapter headings inside Reader Mode." },
+      "reader-body": { "displayName": "Reader Body", "purpose": "Long-form novel prose capped at 640dp." },
+      "ui-label": { "displayName": "UI Label", "purpose": "Chips, tabs, badges, and status text (12sp floor)." }
+    },
+    "shadows": [],
+    "motion": [
+      { "name": "ease-reader-bar", "value": "cubic-bezier(0.4, 0, 0.2, 1)", "purpose": "200ms slide/fade for Reader Mode overlay bars." },
+      { "name": "ease-status-clearance", "value": "cubic-bezier(0.4, 0, 0.2, 1)", "purpose": "180ms top padding adjustment for AI status banner." }
+    ],
+    "breakpoints": [
+      { "name": "reader-measure-max", "value": "640dp" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Reader Chip (Sepia)",
+      "kind": "chip",
+      "refersTo": "reader-chip",
+      "description": "44dp accessible control chip inside Reader Mode overlays.",
+      "html": "<button class=\"ds-reader-chip\">Nghe</button> <button class=\"ds-reader-chip ds-reader-chip-active\">Âm lượng</button>",
+      "css": ".ds-reader-chip { min-height: 44px; min-width: 44px; padding: 8px 11px; border-radius: 8px; background: #F4ECD8; color: #3A2F23; border: 1px solid #D4C6A8; font-size: 12px; font-weight: 600; cursor: pointer; } .ds-reader-chip-active { background: #D3DFC9; color: #0A4D47; border-color: #0E5F58; }"
+    },
+    {
+      "name": "Toolbar Pill",
+      "kind": "button",
+      "refersTo": "toolbar-pill",
+      "description": "Primary one-hand bottom toolbar pill on BrowserScreen.",
+      "html": "<button class=\"ds-toolbar-pill ds-toolbar-pill-active\">VP 2.0</button> <button class=\"ds-toolbar-pill\">Đọc</button>",
+      "css": ".ds-toolbar-pill { min-height: 44px; padding: 0 10px; border-radius: 10px; background: #22292B; color: #E7ECEB; border: 1px solid #2D3639; font-size: 12px; font-weight: 600; cursor: pointer; } .ds-toolbar-pill-active { background: #1A3836; color: #9CE2D9; border-color: #56C4B8; }"
+    },
+    {
+      "name": "Active Status Badge",
+      "kind": "chip",
+      "refersTo": "status-badge-active",
+      "description": "Non-clickable status pill for the selected offline GGUF model.",
+      "html": "<span class=\"ds-status-badge\">Đang dùng</span>",
+      "css": ".ds-status-badge { display: inline-flex; align-items: center; min-height: 40px; padding: 8px 14px; border-radius: 10px; background: #1A3836; color: #9CE2D9; border: 1px solid #56C4B8; font-size: 12px; font-weight: 600; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Sanctuary",
+    "overview": "VietPhrase Browser is a calm, reading-first Android mini browser and offline novel reader inspired by Kindle and Readwise Reader. Chrome stays quiet in jade-tinted obsidian so the prose owns the viewport; inside Reader Mode, controls recede smoothly on tap without shifting a single line of text.",
+    "keyCharacteristics": [
+      "Prose first: edge-to-edge reading canvas with capped 640dp line measure and stable insets.",
+      "One unified jade-obsidian language across Browser, Library, Add Name dialog, and Lab.",
+      "Four eye-safe reading papers (Light, Sepia, Dark, AMOLED) meeting WCAG 2.1 AA.",
+      "One-handed 44dp–48dp touch targets with full Compose accessibility semantics and crisp vector icons."
+    ],
+    "rules": [
+      { "name": "The Opaque Surface Rule", "body": "Never simulate elevation or chip tint with alpha transparency over arbitrary backgrounds. Always use explicit opaque surface tokens with 1dp hairline borders.", "section": "colors" },
+      { "name": "The System Bar Polarity Rule", "body": "Status and navigation bar icon polarity must always match ReaderTheme.isLight.", "section": "colors" },
+      { "name": "The 12sp Floor Rule", "body": "Never ship UI text smaller than 12sp.", "section": "typography" },
+      { "name": "The Zero-Jump Overlay Rule", "body": "Keep Reader Mode permanently edge-to-edge and apply insets inside overlay bars so prose never shifts when toggling chrome.", "section": "elevation" }
+    ],
+    "dos": [
+      "Use tokens exclusively from VpColors / MaterialTheme.colorScheme and ReaderTheme.",
+      "Guarantee WCAG 2.1 AA contrast (>= 4.5:1 text, >= 3:1 icons/UI) on every theme.",
+      "Enforce 44dp minimum touch targets and Compose semantics on every clickable control.",
+      "Cap Reader body line width at 640dp and provide stable LazyColumn keys.",
+      "Keep UI typography at or above 12sp."
+    ],
+    "donts": [
+      "Don't mix stock Material 3 purple defaults with custom obsidian/jade surfaces.",
+      "Don't nest cards inside cards inside LibrarySheet.",
+      "Don't leak developer debug clutter like Lab onto the primary browser toolbar.",
+      "Don't add cluttered pirate-site chrome, decorative gradients, or glowing glassmorphism.",
+      "Don't use alpha fills for cards/chips or toggle safeDrawingPadding conditionally on Reader Mode."
+    ]
+  }
+}

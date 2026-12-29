@@ -1,0 +1,12 @@
+# Global Names sample dictionary
+# Single-char name '林=Lâm' is intentionally included to verify careful scoring vs '林中=trong rừng'.
+林=Lâm
+萧炎=Tiêu Viêm
+韩立=Hàn Lập
+孟浩=Mạnh Hạo
+罗峰=La Phong
+叶凡=Diệp Phàm
+青云宗=Thanh Vân Tông
+天玄大陆=Thiên Huyền Đại Lục
+炎城=Viêm Thành
+青阳镇=Thanh Dương Trấn

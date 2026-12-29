@@ -1,0 +1,31 @@
+# Gradle & Android build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+app/.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Local machine configuration
+local.properties
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# Local LLM weights & optional third-party llama.cpp checkout
+scratch_models/
+*.gguf
+*.gguf.part
+app/src/main/cpp/third_party/llama.cpp/
+
+# OS & temporary screenshots
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>第十二章：林中剑影 - 修仙小说</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            line-height: 1.75;
+            margin: 0;
+            padding: 18px 16px 40px;
+            background: #faf9f5;
+            color: #222;
+        }
+        .search-box {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 16px;
+        }
+        .search-box input[type="text"] {
+            flex: 1;
+            padding: 10px 12px;
+            border: 1px solid #d5d0c5;
+            border-radius: 10px;
+            font-size: 15px;
+            background: #fff;
+            color: #222;
+        }
+        .search-box input[type="button"], .btn {
+            padding: 10px 14px;
+            border: none;
+            border-radius: 10px;
+            background: #2b5b84;
+            color: #fff;
+            font-size: 14px;
+            font-weight: 600;
+        }
+        h1 {
+            font-size: 22px;
+            margin: 8px 0 4px;
+        }
+        .meta {
+            font-size: 13px;
+            color: #666;
+            margin-bottom: 18px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid #e2ddd0;
+        }
+        p {
+            font-size: 17px;
+            margin: 0 0 14px;
+            text-indent: 1.5em;
+        }
+        .chapter-divider {
+            margin: 22px 0 10px;
+            padding-top: 12px;
+            border-top: 1px dashed #bdb7a8;
+            font-weight: 700;
+            font-size: 19px;
+        }
+        .actions {
+            margin-top: 22px;
+            display: flex;
+            gap: 10px;
+        }
+        .btn-ajax {
+            width: 100%;
+            padding: 14px;
+            font-size: 15px;
+            border-radius: 12px;
+            background: #1f6f50;
+            color: #fff;
+            border: none;
+            font-weight: 600;
+        }
+    </style>
+</head>
+<body>
+    <div class="search-box">
+        <input type="text" placeholder="搜索小说或章节...">
+        <input type="button" value="搜索" onclick="return false;">
+    </div>
+
+    <h1>第十二章：林中剑影</h1>
+    <div class="meta">天玄大陆 · 炎城 · 修炼故事</div>
+
+    <div id="content">
+        <p>林中，风声轻轻吹过。林动站在古老的山峰前，手持白色的长剑，目光冷静。</p>
+        <p>他有一头黑发，脸色平静。看着远方的天空，他慢慢开口。</p>
+        <p>他道：“你好！”声音不高，却在森林中回荡。</p>
+        <p>老人笑着点头，说道：“修炼一途，打好根基非常重要。宗主回来的时候，如果你还不能突破的话，林动恐怕就比你更强了。”</p>
+        <p>林动与萧炎在青云宗修炼，大家都相信他们一定可以突破境界，成为强大的天才。</p>
+        <p>这时，天空忽然暗了下来，雷电交错，仿佛有恐怖的力量正在出现。</p>
+        <p>林动低头看着双手，心中非常清楚：真正的危险才刚刚开始。</p>
+    </div>
+
+    <div class="actions">
+        <button id="loadNextBtn" class="btn-ajax" onclick="loadNextChapter()">加载下一章 (AJAX)</button>
+    </div>
+
+    <script>
+        var nextChap = 13;
+        function loadNextChapter() {
+            var btn = document.getElementById("loadNextBtn");
+            btn.disabled = true;
+            btn.textContent = "正在加载...";
+            setTimeout(function () {
+                var box = document.getElementById("content");
+                var title = document.createElement("div");
+                title.className = "chapter-divider";
+                title.textContent = "第十三章：青云宗风云";
+                box.appendChild(title);
+
+                var lines = [
+                    "此时，萧炎已经走出大殿，看到林动立刻微笑点头。",
+                    "他道：“你的速度很快，比我更强！”",
+                    "林动摇头道：“我们一起修炼，如果敌人来的话，不要害怕。”",
+                    "两人站在山峰上，一头黑发在风中飞扬，心中充满力量。"
+                ];
+                for (var i = 0; i < lines.length; i++) {
+                    var p = document.createElement("p");
+                    p.textContent = lines[i];
+                    box.appendChild(p);
+                }
+                nextChap++;
+                btn.disabled = false;
+                btn.textContent = "加载下一章 (AJAX)";
+            }, 250);
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+# LuatNhan sample rules (clause-bounded QuickTranslator patterns)
+在{0}里=ở trong {0}
+在{0}中=ở trong {0}
+在{0}前=ở trước {0}
+在{0}后=ở sau {0}
+在{0}上=ở trên {0}
+在{0}下=ở dưới {0}
+从{0}中=từ trong {0}
+对{0}说=nói với {0}
+对{0}道=nói với {0}
+向{0}走去=đi về phía {0}
+向{0}冲去=lao về phía {0}
+把{0}拿出=lấy {0} ra
+把{0}放下=đặt {0} xuống
+不{0}了=không {0} nữa
+被{0}击败=bị {0} đánh bại

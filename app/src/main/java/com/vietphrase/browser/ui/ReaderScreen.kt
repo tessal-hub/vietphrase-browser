@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vietphrase.browser.browser.ReaderArticle
 import com.vietphrase.browser.browser.ReaderTheme
+import com.vietphrase.browser.engine.PinyinHelper
 import com.vietphrase.browser.service.TtsPlaybackState
 import com.vietphrase.browser.ui.theme.VpIcons
 import kotlinx.coroutines.delay
@@ -89,6 +90,7 @@ fun ReaderScreen(
     fontSizeSp: Int,
     useSerif: Boolean,
     bilingualMode: Boolean,
+    showPinyin: Boolean = false,
     volumeScrollEnabled: Boolean,
     volumeScrollSeq: Int,
     volumeScrollDir: Int, // +1 down, -1 up
@@ -106,6 +108,7 @@ fun ReaderScreen(
     onIncreaseFont: () -> Unit,
     onToggleFontFamily: () -> Unit,
     onToggleBilingual: () -> Unit,
+    onTogglePinyin: () -> Unit = {},
     onToggleVolumeScroll: () -> Unit,
     onRequestAiPolish: () -> Unit,
     onCancelAiPolish: () -> Unit = {},
@@ -286,6 +289,18 @@ fun ReaderScreen(
                                 ),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            if (showPinyin && origZh.isNotBlank()) {
+                                val pinyin = remember(origZh) { PinyinHelper.toPinyin(origZh) }
+                                if (pinyin.isNotBlank()) {
+                                    Text(
+                                        text = pinyin,
+                                        color = theme.accent,
+                                        fontSize = (fontSizeSp - 4).coerceAtLeast(12).sp,
+                                        lineHeight = ((fontSizeSp - 4).coerceAtLeast(12) * 1.45f).sp,
+                                        fontFamily = FontFamily.SansSerif
+                                    )
+                                }
+                            }
                             if (bilingualMode && origZh.isNotBlank()) {
                                 Text(
                                     text = origZh,
@@ -543,10 +558,19 @@ fun ReaderScreen(
                             onClick = onToggleBilingual
                         )
                         ReaderTextAction(
+                            glyph = "pīn",
+                            label = "Pinyin",
+                            active = showPinyin,
+                            theme = theme,
+                            contentDesc = if (showPinyin) "Tắt Pinyin" else "Bật Pinyin",
+                            onClick = onTogglePinyin
+                        )
+                        ReaderTextAction(
                             glyph = "Aa",
                             label = "Hiển thị",
                             active = showSettingsSheet,
                             theme = theme,
+                            contentDesc = "Cỡ chữ và màu nền",
                             onClick = { showSettingsSheet = true }
                         )
                         ReaderBottomAction(
@@ -569,6 +593,8 @@ fun ReaderScreen(
             fontSizeSp = fontSizeSp,
             useSerif = useSerif,
             ttsState = ttsState,
+            bilingualMode = bilingualMode,
+            showPinyin = showPinyin,
             volumeScrollEnabled = volumeScrollEnabled,
             hasAiResult = article.polishedParagraphs != null,
             onDismiss = { showSettingsSheet = false },
@@ -586,6 +612,8 @@ fun ReaderScreen(
             onToggleFontFamily = onToggleFontFamily,
             onCycleSpeechRate = onCycleSpeechRate,
             onCycleSleepTimer = onCycleSleepTimer,
+            onToggleBilingual = onToggleBilingual,
+            onTogglePinyin = onTogglePinyin,
             onToggleVolumeScroll = onToggleVolumeScroll,
             onRepolishAi = {
                 showSettingsSheet = false
@@ -611,7 +639,7 @@ private fun ReaderBottomAction(
     }
     Column(
         modifier = Modifier
-            .defaultMinSize(minWidth = 64.dp, minHeight = 48.dp)
+            .defaultMinSize(minWidth = 56.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .semantics {
                 role = Role.Button
@@ -619,7 +647,7 @@ private fun ReaderBottomAction(
                 contentDescription = label
             }
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 6.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
     ) {
@@ -640,19 +668,21 @@ private fun ReaderTextAction(
     label: String,
     active: Boolean,
     theme: ReaderTheme,
+    contentDesc: String = label,
     onClick: () -> Unit
 ) {
     val tint = if (active) theme.accent else theme.fg
     Column(
         modifier = Modifier
-            .defaultMinSize(minWidth = 64.dp, minHeight = 48.dp)
+            .defaultMinSize(minWidth = 56.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .semantics {
                 role = Role.Button
-                contentDescription = "Cỡ chữ và màu nền"
+                selected = active
+                contentDescription = contentDesc
             }
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically)
     ) {
@@ -722,6 +752,8 @@ private fun ReaderSettingsSheet(
     fontSizeSp: Int,
     useSerif: Boolean,
     ttsState: TtsPlaybackState,
+    bilingualMode: Boolean,
+    showPinyin: Boolean,
     volumeScrollEnabled: Boolean,
     hasAiResult: Boolean,
     onDismiss: () -> Unit,
@@ -731,6 +763,8 @@ private fun ReaderSettingsSheet(
     onToggleFontFamily: () -> Unit,
     onCycleSpeechRate: () -> Unit,
     onCycleSleepTimer: () -> Unit,
+    onToggleBilingual: () -> Unit,
+    onTogglePinyin: () -> Unit,
     onToggleVolumeScroll: () -> Unit,
     onRepolishAi: () -> Unit
 ) {
@@ -859,6 +893,17 @@ private fun ReaderSettingsSheet(
                         modifier = Modifier.weight(1f),
                         onClick = onCycleSleepTimer
                     )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Hiển thị Pinyin (phiên âm)", fontSize = 14.sp, color = theme.fg)
+                    Switch(checked = showPinyin, onCheckedChange = { onTogglePinyin() })
                 }
                 Row(
                     modifier = Modifier

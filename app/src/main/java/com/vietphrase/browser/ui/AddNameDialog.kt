@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vietphrase.browser.browser.ResolvedSelection
 import com.vietphrase.browser.engine.AlignedSpan
+import com.vietphrase.browser.engine.PinyinHelper
 
 @Composable
 fun AddNameDialog(
@@ -245,6 +246,17 @@ fun AddNameDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (zhText.isNotBlank() && PinyinHelper.isSupported) {
+                    val zhPinyin = remember(zhText) { PinyinHelper.toPinyin(zhText) }
+                    if (zhPinyin.isNotBlank()) {
+                        Text(
+                            text = "Pinyin: $zhPinyin",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.primary
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = viText,
                     onValueChange = { viText = it },

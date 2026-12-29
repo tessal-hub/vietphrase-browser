@@ -79,6 +79,7 @@ import com.vietphrase.browser.engine.LocalModelManager
 import com.vietphrase.browser.engine.LocalModelSpec
 import com.vietphrase.browser.engine.LockedTextResult
 import com.vietphrase.browser.engine.NativeVietPhraseEngine
+import com.vietphrase.browser.engine.PinyinHelper
 import com.vietphrase.browser.engine.RemoteAiPolisher
 import com.vietphrase.browser.engine.TestCaseResult
 import java.io.File
@@ -211,11 +212,13 @@ class MainActivity : ComponentActivity() {
                     }
 
                 // Reader Mode & Background TTS state
+                val readerPrefs = remember { getSharedPreferences("vp_reader_prefs", MODE_PRIVATE) }
                 var readerArticle by remember { mutableStateOf<ReaderArticle?>(null) }
                 var readerTheme by remember { mutableStateOf(ReaderTheme.SEPIA) }
                 var readerFontSize by remember { mutableIntStateOf(18) }
                 var readerUseSerif by remember { mutableStateOf(true) }
                 var readerBilingual by remember { mutableStateOf(false) }
+                var readerShowPinyin by remember { mutableStateOf(readerPrefs.getBoolean("show_pinyin", false)) }
                 var readerBarsVisible by remember { mutableStateOf(true) }
                 var volumeScrollEnabled by remember { mutableStateOf(true) }
                 var volumeScrollSeq by remember { mutableIntStateOf(0) }
@@ -1078,6 +1081,7 @@ class MainActivity : ComponentActivity() {
                             fontSizeSp = readerFontSize,
                             useSerif = readerUseSerif,
                             bilingualMode = readerBilingual,
+                            showPinyin = readerShowPinyin,
                             volumeScrollEnabled = volumeScrollEnabled,
                             volumeScrollSeq = volumeScrollSeq,
                             volumeScrollDir = volumeScrollDir,
@@ -1102,6 +1106,18 @@ class MainActivity : ComponentActivity() {
                             onIncreaseFont = { readerFontSize = (readerFontSize + 2).coerceAtMost(28) },
                             onToggleFontFamily = { readerUseSerif = !readerUseSerif },
                             onToggleBilingual = { readerBilingual = !readerBilingual },
+                            onTogglePinyin = {
+                                if (!PinyinHelper.isSupported) {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Pinyin yêu cầu Android 10 trở lên",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    readerShowPinyin = !readerShowPinyin
+                                    readerPrefs.edit().putBoolean("show_pinyin", readerShowPinyin).apply()
+                                }
+                            },
                             onToggleVolumeScroll = { volumeScrollEnabled = !volumeScrollEnabled },
                             onRequestAiPolish = { requestAiPolishOnReader() },
                             onCancelAiPolish = {

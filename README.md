@@ -10,18 +10,19 @@ Mở trực tiếp trang web tiếng Trung (bách khoa, bài viết, tài liệu
 
 ## Ảnh chụp màn hình
 
-| Trang chủ sạch | Đọc song ngữ Trung–Việt | Tách từ & sổ tay từ vựng | Nền giấy & TTS |
+| Trang chủ sạch | Đọc song ngữ + Pinyin | Tách từ, Pinyin & sổ tay | Nền giấy & TTS |
 | :---: | :---: | :---: | :---: |
-| ![Trang chủ](docs/screenshots/home.png) | ![Đọc song ngữ](docs/screenshots/reader_bilingual.png) | ![Tách từ & lưu từ vựng](docs/screenshots/vocab_lookup.png) | ![Tuỳ chỉnh hiển thị](docs/screenshots/reader_settings.png) |
+| ![Trang chủ](docs/screenshots/home.png) | ![Đọc song ngữ kèm Pinyin](docs/screenshots/reader_bilingual.png) | ![Tách từ & lưu từ vựng kèm Pinyin](docs/screenshots/vocab_lookup.png) | ![Tuỳ chỉnh hiển thị](docs/screenshots/reader_settings.png) |
 
 ---
 
 ## Tính năng hỗ trợ học tiếng Trung
 
-- **Đọc song ngữ Trung–Việt từng đoạn (`Song ngữ`):**
-  - Hiển thị trực tiếp dòng chữ Hán gốc ngay phía trên bản dịch tiếng Việt trong Chế độ Đọc tập trung, giúp luyện mắt, nhận diện chữ Hán và nắm cấu trúc câu trong ngữ cảnh thật.
+- **Đọc song ngữ Trung–Việt từng đoạn (`Song ngữ`) & Pinyin offline (`Pinyin`):**
+  - Bật/tắt **`Song ngữ`** để đối chiếu chữ Hán gốc ngay trên bản dịch tiếng Việt trong Chế độ Đọc tập trung.
+  - Bật/tắt **`Pinyin`** (từ thanh dưới hoặc trong menu **`Aa`**) để hiện phiên âm **Pinyin có thanh điệu** (`ā á ǎ à`) bằng Android ICU `Transliterator("Han-Latin")` ngay trên thiết bị (Android 10+, không làm phình dung lượng APK, hỗ trợ cả Giản thể và Phồn thể). Khi bật cùng `Song ngữ`, ứng dụng hiển thị 3 tầng học tập: **Pinyin → Chữ Hán → Tiếng Việt**.
 - **Tách từ & Sổ tay từ vựng / thuật ngữ cá nhân:**
-  - Nhấn giữ bất kỳ đoạn văn nào (hoặc bôi đen trực tiếp trên web) để mở hộp **Thêm Name / Sửa từ** với các chip ánh xạ **Trung ↔ Việt** từng cụm từ.
+  - Nhấn giữ bất kỳ đoạn văn nào (hoặc bôi đen trực tiếp trên web) để mở hộp **Thêm Name / Sửa từ** với các chip ánh xạ **Trung ↔ Việt** từng cụm từ và **dòng Pinyin tự động cập nhật** khi bạn chọn hoặc chỉnh biên từ.
   - Lưu nghĩa riêng theo từng đầu sách/chủ đề hoặc áp dụng cho **Mọi trang**; hỗ trợ nhập/xuất `Names.txt` và sao lưu toàn bộ dữ liệu bằng 1 file `.json`.
 - **Tự động chuyển Phồn thể → Giản thể (`T2S`):**
   - Lõi C++ tích hợp sẵn bảng **`T2S` (2.965 ký tự)** giúp người học đọc hiểu mượt cả tài liệu **Giản thể** (Đại lục) lẫn **Phồn thể** (Đài Loan) — đồng thời tự chuẩn hoá trước khi khớp từ điển & AI.
@@ -95,9 +96,67 @@ Thiết bị thử nghiệm: **LG LM-Q920N** (Snapdragon 765G, 6 GB RAM, Android
 
 ## Cài đặt nhanh
 
-1. Tải `VietPhrase-Browser-v2.2.0-arm64-v8a.apk` từ trang **[Releases](https://github.com/tessal-hub/vietphrase-browser/releases)** và cài lên điện thoại Android (`arm64-v8a`, Android 8.0+).
+1. Tải file APK mới nhất từ trang **[Releases](https://github.com/tessal-hub/vietphrase-browser/releases)** và cài lên điện thoại Android (`arm64-v8a`, Android 8.0+; tính năng Pinyin offline cần Android 10+).
 2. Lần mở đầu app tự nạp bộ từ điển offline tích hợp sẵn (~vài giây).
-3. *(Tuỳ chọn — AI Offline)* Mở **Tủ → Từ điển → Offline (GGUF)**, tải **`HY-MT1.5-1.8B (Q4_K_M)`** chính chủ Tencent hoặc chọn file `.gguf` có sẵn trên máy.
+3. *(Tuỳ chọn — AI dịch ngữ cảnh)* Xem hướng dẫn kết nối model offline hoặc online ngay bên dưới.
+
+---
+
+## Hướng dẫn kết nối Model AI (Offline & Online)
+
+VietPhrase Browser mặc định dịch tức thì bằng lõi **C++ VietPhrase 2.2** (< 5 ms, không cần AI). Khi gặp câu khó hoặc muốn đọc mượt theo ngữ cảnh, bạn có thể nối thêm **1 trong 3 cách** dưới đây (cũng có bản tóm tắt trực tiếp trong app tại **`Tủ → Từ điển → Hướng dẫn nối model AI`**):
+
+### Cách 1: Model Offline `.gguf` chạy ngay trên điện thoại (Miễn phí 100%, không cần mạng)
+
+**1a. Tải trực tiếp trong ứng dụng:**
+1. Mở app → chạm nút **Tủ** → chuyển sang tab **Từ điển**.
+2. Kéo xuống mục **Làm mượt AI** → chọn chế độ **Offline (GGUF)**.
+3. Chọn văn phong phù hợp → bấm **Tải model** ở **`HY-MT1.5-1.8B (Q4_K_M)`** (~1.08 GB, chính chủ Tencent).
+4. Đợi tải xong → vào Chế độ Đọc → bấm nút **`Dịch AI`** ở góc trên bên phải.
+
+**1b. Tự tải file `.gguf` bằng PC / trình duyệt rồi nạp vào app:**
+1. Tải file `.gguf` (định dạng `Q4_K_M` hoặc `Q4_0`) từ nguồn chính chủ trên Hugging Face:
+   - [`tencent/HY-MT1.5-1.8B-GGUF`](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF) *(khuyên dùng: chuyên dịch Trung–Việt, sạch chữ Hán)*.
+   - [`Qwen/Qwen2.5-3B-Instruct-GGUF`](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF) *(cho máy RAM 8 GB+)*.
+   - Hoặc bất kỳ model `.gguf` nào khác hỗ trợ kiến trúc `llama.cpp`.
+2. Chép file `.gguf` vào thư mục **`Downloads`** trên điện thoại.
+3. Trong app: **Tủ → Từ điển → Offline (GGUF) → `Chọn file .gguf có sẵn trên máy`**, chọn file vừa chép.
+4. Chọn **Số luồng CPU** (`4` là cân bằng tốt cho đa số máy tầm trung; có thể thử `6` nếu máy mạnh).
+5. Khi đọc xong và muốn trả lại bộ nhớ cho hệ thống, bấm **`Giải phóng RAM`**.
+
+| RAM thiết bị | Model khuyến nghị | Ghi chú |
+|---|---|---|
+| **6 GB RAM** | `HY-MT1.5-1.8B Q4_K_M` (~1.08 GB) | Chạy mượt nhất (~950 MB–1.5 GB RSS), chuyên dịch Trung–Việt |
+| **8 GB+ RAM** | `Qwen2.5-3B-Instruct Q4_K_M` (~1.9 GB) | Hiểu ngữ cảnh rộng hơn, tốn thêm RAM và thời gian xử lý |
+
+> **Mẹo nhỏ:** Bật **`Tự dịch ngầm chương sau`** để app dịch sẵn khi bạn cuộn ≥ 65% trang, tránh phải chờ lúc lật trang.
+
+### Cách 2: Kết nối Google Gemini API (Online, nhanh, có hạn mức miễn phí)
+
+1. Truy cập [Google AI Studio API Keys](https://aistudio.google.com/apikey) → đăng nhập tài khoản Google → bấm **Create API key**.
+2. Trong app: **Tủ → Từ điển → Làm mượt AI** → chọn **`Gemini`**.
+3. Dán API Key vào ô **API Key**, kiểm tra ô **Model** (ví dụ `gemini-2.5-flash-lite` hoặc `gemini-2.5-flash`).
+4. Bấm **`Lưu cấu hình AI`**.
+5. Vào Chế độ Đọc → bấm **`Dịch AI`**.
+
+### Cách 3: Kết nối OpenAI / DeepSeek / Groq / Ollama & LM Studio trên PC (OpenAI-compatible)
+
+1. Trong app: **Tủ → Từ điển → Làm mượt AI** → chọn **`OpenAI API`**.
+2. Điền **Base URL**, **Model**, **API Key** theo bảng cấu hình mẫu dưới đây → bấm **`Lưu cấu hình AI`**:
+
+| Dịch vụ | Base URL | Model gợi ý | API Key |
+|---|---|---|---|
+| **OpenAI** | `https://api.openai.com/v1` | `gpt-4o-mini` | Key `sk-...` từ platform.openai.com |
+| **DeepSeek** | `https://api.deepseek.com/v1` | `deepseek-chat` | Key từ platform.deepseek.com |
+| **Groq** *(rất nhanh)* | `https://api.groq.com/openai/v1` | `llama-3.3-70b-versatile` | Key `gsk_...` từ console.groq.com |
+| **Ollama (PC cùng Wi-Fi)** | `http://<IP-PC>:11434/v1` | `qwen2.5:7b` *(hoặc model đã pull)* | Điền bất kỳ, vd: `ollama` |
+| **LM Studio (PC cùng Wi-Fi)** | `http://<IP-PC>:1234/v1` | Tên model đang nạp trong LM Studio | Điền bất kỳ, vd: `lm-studio` |
+
+> **Lưu ý khi dùng Ollama / LM Studio qua Wi-Fi nội bộ:**
+> - **Ollama:** khởi chạy với biến môi trường `OLLAMA_HOST=0.0.0.0 ollama serve` (và mở cổng `11434` trên Windows Firewall nếu cần).
+> - **LM Studio:** vào tab *Local Server* → bật **Serve on Local Network** (cổng mặc định `1234`).
+> - Lấy IP LAN của PC (trên Windows: `ipconfig` → xem dòng *IPv4 Address*, vd `192.168.1.10`) để thay vào `<IP-PC>`.
+> - **Bảo mật:** API Key chỉ lưu cục bộ trong `SharedPreferences` trên điện thoại, ứng dụng không gửi key đi bất kỳ máy chủ trung gian nào khác ngoài endpoint bạn tự cấu hình.
 
 ---
 
@@ -142,7 +201,7 @@ File APK xuất ra tại `app/build/outputs/apk/debug/app-debug.apk`.
 
 Dự án hướng đến cộng đồng **học tiếng Trung tại Việt Nam**. Rất hoan nghênh PR và Issue:
 - Cải thiện chất lượng dịch cụm từ, thành ngữ, quy tắc `LuatNhan`, và chuyển đổi `T2S`.
-- Đề xuất tính năng hỗ trợ học tập (Pinyin, âm Hán–Việt từng chữ khi chạm từ, flashcard / Anki export...).
+- Đề xuất tính năng hỗ trợ học tập (âm Hán–Việt từng chữ khi chạm từ, flashcard / Anki export, tra bộ thủ...).
 - Cải thiện bộ lọc rác web, giao diện đọc song ngữ, và hiệu năng TTS / `llama.cpp`.
 
 ---

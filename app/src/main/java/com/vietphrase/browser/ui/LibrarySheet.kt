@@ -612,6 +612,7 @@ private fun DictionaryTab(
     var apiKey by remember(aiConfig.apiKey) { mutableStateOf(aiConfig.apiKey) }
     var model by remember(aiConfig.model) { mutableStateOf(aiConfig.model) }
     var baseUrl by remember(aiConfig.baseUrl) { mutableStateOf(aiConfig.baseUrl) }
+    var showModelGuide by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -848,6 +849,86 @@ private fun DictionaryTab(
                             }
                         ) { Text(p.label, fontSize = 12.sp, maxLines = 1) }
                     }
+                }
+            }
+
+            // Concise in-app model connection guide (flat tonal block, expandable)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Hướng dẫn nối model AI",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    TextButton(
+                        onClick = { showModelGuide = !showModelGuide }
+                    ) {
+                        Text(
+                            text = if (showModelGuide) "Thu gọn" else "Xem chi tiết",
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+                val quickHint = when (provider) {
+                    AiProvider.LOCAL_OFFLINE -> "Chọn tải HY-MT1.5 (~1.08 GB) bên dưới hoặc chép file .gguf vào Downloads rồi bấm Chọn file → vào Đọc bấm Dịch AI."
+                    AiProvider.GEMINI -> "Tạo API Key miễn phí tại aistudio.google.com/apikey → dán vào ô dưới → bấm Lưu cấu hình AI."
+                    AiProvider.OPENAI_COMPATIBLE -> "Hỗ trợ OpenAI, DeepSeek, Groq hoặc Ollama/LM Studio chạy trên máy tính cùng Wi-Fi."
+                }
+                Text(
+                    text = quickHint,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 17.sp
+                )
+                if (showModelGuide) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text(
+                        text = "1. Offline (.gguf — miễn phí, không cần mạng)\n" +
+                            "• RAM 6 GB: khuyên dùng HY-MT1.5-1.8B Q4_K_M (~1.08 GB).\n" +
+                            "• RAM 8 GB+: có thể dùng Qwen2.5-3B-Instruct Q4_K_M.\n" +
+                            "• Nếu tự tải từ Hugging Face (PC/trình duyệt): chép file .gguf vào Downloads rồi bấm \"Chọn file .gguf có sẵn trên máy\".\n" +
+                            "• Chọn số luồng CPU (4 khuyên dùng). Khi không dùng có thể bấm \"Giải phóng RAM\".",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        lineHeight = 17.sp
+                    )
+                    Text(
+                        text = "2. Google Gemini API (online)\n" +
+                            "• Vào aistudio.google.com/apikey → Create API key.\n" +
+                            "• Chọn tab Gemini → dán key → Model: gemini-2.5-flash-lite → Lưu cấu hình AI.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        lineHeight = 17.sp
+                    )
+                    Text(
+                        text = "3. OpenAI / DeepSeek / Groq / Ollama / LM Studio\n" +
+                            "• OpenAI: https://api.openai.com/v1\n" +
+                            "• DeepSeek: https://api.deepseek.com/v1\n" +
+                            "• Groq: https://api.groq.com/openai/v1\n" +
+                            "• Ollama (LAN): http://<IP-PC>:11434/v1 (API Key điền: ollama)\n" +
+                            "• LM Studio (LAN): http://<IP-PC>:1234/v1 (API Key điền: lm-studio)",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        lineHeight = 17.sp
+                    )
+                    Text(
+                        text = "API Key chỉ lưu cục bộ trên điện thoại, không gửi qua server trung gian.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
 

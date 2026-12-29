@@ -23,6 +23,7 @@ class AdBlockEngine(context: Context) {
     }
 
     private val blockedHosts: HashSet<String> = HashSet(512)
+    val cosmeticCss: String
 
     init {
         val t0 = SystemClock.elapsedRealtime()
@@ -38,8 +39,13 @@ class AdBlockEngine(context: Context) {
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to load adblock_hosts.txt: ${t.message}")
         }
+        cosmeticCss = try {
+            context.assets.open("adblock_cosmetic.css").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (_: Throwable) {
+            ""
+        }
         val elapsed = SystemClock.elapsedRealtime() - t0
-        Log.i(TAG, "Loaded ${blockedHosts.size} adblock host rules in ${elapsed} ms")
+        Log.i(TAG, "Loaded ${blockedHosts.size} adblock host rules + ${cosmeticCss.length}B cosmetic CSS in ${elapsed} ms")
     }
 
     val ruleCount: Int get() = blockedHosts.size

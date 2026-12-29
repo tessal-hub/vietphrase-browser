@@ -1,4 +1,4 @@
-package com.vietphrase.browser.ui
+﻿package com.vietphrase.browser.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -91,6 +91,7 @@ fun ReaderScreen(
     useSerif: Boolean,
     bilingualMode: Boolean,
     showPinyin: Boolean = false,
+    nerCount: Int = 0,
     volumeScrollEnabled: Boolean,
     volumeScrollSeq: Int,
     volumeScrollDir: Int, // +1 down, -1 up
@@ -110,6 +111,7 @@ fun ReaderScreen(
     onToggleBilingual: () -> Unit,
     onTogglePinyin: () -> Unit = {},
     onToggleVolumeScroll: () -> Unit,
+    onOpenAutoNer: () -> Unit = {},
     onRequestAiPolish: () -> Unit,
     onCancelAiPolish: () -> Unit = {},
     onToggleAiView: () -> Unit,
@@ -597,6 +599,7 @@ fun ReaderScreen(
             showPinyin = showPinyin,
             volumeScrollEnabled = volumeScrollEnabled,
             hasAiResult = article.polishedParagraphs != null,
+            nerCount = nerCount,
             onDismiss = { showSettingsSheet = false },
             onSelectTheme = { target ->
                 if (target != theme) {
@@ -615,6 +618,7 @@ fun ReaderScreen(
             onToggleBilingual = onToggleBilingual,
             onTogglePinyin = onTogglePinyin,
             onToggleVolumeScroll = onToggleVolumeScroll,
+            onOpenAutoNer = onOpenAutoNer,
             onRepolishAi = {
                 showSettingsSheet = false
                 onRequestAiPolish()
@@ -745,221 +749,3 @@ private fun ChapterNavButton(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ReaderSettingsSheet(
-    theme: ReaderTheme,
-    fontSizeSp: Int,
-    useSerif: Boolean,
-    ttsState: TtsPlaybackState,
-    bilingualMode: Boolean,
-    showPinyin: Boolean,
-    volumeScrollEnabled: Boolean,
-    hasAiResult: Boolean,
-    onDismiss: () -> Unit,
-    onSelectTheme: (ReaderTheme) -> Unit,
-    onDecreaseFont: () -> Unit,
-    onIncreaseFont: () -> Unit,
-    onToggleFontFamily: () -> Unit,
-    onCycleSpeechRate: () -> Unit,
-    onCycleSleepTimer: () -> Unit,
-    onToggleBilingual: () -> Unit,
-    onTogglePinyin: () -> Unit,
-    onToggleVolumeScroll: () -> Unit,
-    onRepolishAi: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = theme.surface,
-        contentColor = theme.fg
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
-        ) {
-            // Paper theme circular swatches
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Màu nền giấy", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = theme.sub)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    ReaderTheme.entries.forEach { t ->
-                        val isSelected = t == theme
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .semantics {
-                                    role = Role.Button
-                                    selected = isSelected
-                                    contentDescription = "Nền ${t.label}"
-                                }
-                                .clickable { onSelectTheme(t) }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(t.bg)
-                                    .border(
-                                        width = if (isSelected) 2.5.dp else 1.dp,
-                                        color = if (isSelected) theme.accent else theme.border,
-                                        shape = CircleShape
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = VpIcons.Check,
-                                        contentDescription = null,
-                                        tint = t.accent,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = t.label,
-                                fontSize = 12.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (isSelected) theme.accent else theme.sub
-                            )
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider(color = theme.border)
-
-            // Font size stepper & family toggle
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Chữ & Phông", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = theme.sub)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SheetPillButton("A-", theme, onClick = onDecreaseFont)
-                        Text(
-                            text = "${fontSizeSp}sp",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = theme.fg,
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        )
-                        SheetPillButton("A+", theme, onClick = onIncreaseFont)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SheetPillButton("Serif", theme, active = useSerif) {
-                            if (!useSerif) onToggleFontFamily()
-                        }
-                        SheetPillButton("Sans", theme, active = !useSerif) {
-                            if (useSerif) onToggleFontFamily()
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider(color = theme.border)
-
-            // Listening & Volume scroll controls
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Đọc giọng nói & Điều khiển", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = theme.sub)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    SheetPillButton(
-                        label = "Tốc độ: ${ttsState.speechRate}x",
-                        theme = theme,
-                        modifier = Modifier.weight(1f),
-                        onClick = onCycleSpeechRate
-                    )
-                    SheetPillButton(
-                        label = if (ttsState.sleepMinutesSetting > 0) "Hẹn: ${ttsState.sleepMinutesSetting}p" else "Hẹn giờ: Tắt",
-                        theme = theme,
-                        active = ttsState.sleepMinutesSetting > 0,
-                        modifier = Modifier.weight(1f),
-                        onClick = onCycleSleepTimer
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .semantics(mergeDescendants = true) {},
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Hiển thị Pinyin (phiên âm)", fontSize = 14.sp, color = theme.fg)
-                    Switch(checked = showPinyin, onCheckedChange = { onTogglePinyin() })
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .semantics(mergeDescendants = true) {},
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Lật trang bằng phím âm lượng", fontSize = 14.sp, color = theme.fg)
-                    Switch(checked = volumeScrollEnabled, onCheckedChange = { onToggleVolumeScroll() })
-                }
-                if (hasAiResult) {
-                    OutlinedButton(
-                        onClick = onRepolishAi,
-                        shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp)
-                    ) {
-                        Text("Dịch lại chương này bằng AI", fontSize = 13.sp, color = theme.fg)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SheetPillButton(
-    label: String,
-    theme: ReaderTheme,
-    active: Boolean = false,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = modifier
-            .defaultMinSize(minWidth = 52.dp, minHeight = 44.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (active) theme.accentBg else theme.bg)
-            .semantics {
-                role = Role.Button
-                selected = active
-                contentDescription = label
-            }
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (active) theme.onAccentBg else theme.fg,
-            maxLines = 1
-        )
-    }
-}

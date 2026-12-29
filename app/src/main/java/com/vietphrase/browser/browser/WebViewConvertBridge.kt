@@ -32,6 +32,7 @@ class WebViewConvertBridge(
     private val engine: NativeVietPhraseEngine,
     private val adBlockEngine: AdBlockEngine,
     private val scope: CoroutineScope,
+    private val siteRuleRegistry: SiteRuleRegistry = SiteRuleRegistry(context),
     private val onStateUpdate: ((BrowserUiState) -> BrowserUiState) -> Unit,
     private val onPageNavigated: (url: String, title: String) -> Unit
 ) {
@@ -223,6 +224,7 @@ class WebViewConvertBridge(
                 if (!hasDocStartSupport) {
                     wv.evaluateJavascript(injectorScript, null)
                 }
+                injectSiteRuleAndCosmeticCss(wv, safeUrl)
                 wv.evaluateJavascript("if(window.__vpControl) window.__vpControl.rescanNow();", null)
                 onPageNavigated(safeUrl, wv.title ?: "")
                 Log.i(TAG, "PAGE_FINISHED url=$safeUrl")
@@ -316,6 +318,14 @@ class WebViewConvertBridge(
         }
     }
 
+    private fun injectSiteRuleAndCosmeticCss(webView: WebView, url: String) {
+        val cssJson = JSONObject.quote(adBlockEngine.cosmeticCss)
+        val ruleJson = siteRuleRegistry.toJsonString(siteRuleRegistry.matchForUrl(url))
+        val js = "window.__VP_COSMETIC_CSS__=$cssJson;window.__VP_SITE_RULE__=$ruleJson;" +
+            "if(window.__vpControl && window.__vpControl.applyCosmetic){window.__vpControl.applyCosmetic();}"
+        webView.evaluateJavascript(js, null)
+    }
+
     fun pushConfig(
         webView: WebView,
         enabled: Boolean,
@@ -325,8 +335,11 @@ class WebViewConvertBridge(
     ) {
         adBlockEnabled = adblock
         applyWebViewDarkSetting(webView, theme)
+        val cssJson = JSONObject.quote(adBlockEngine.cosmeticCss)
+        val ruleJson = siteRuleRegistry.toJsonString(siteRuleRegistry.matchForUrl(webView.url ?: ""))
         val mode = if (useV2) "v2" else "classic"
-        val js = "if(window.__vpControl){window.__vpControl.setConfig({enabled:$enabled,mode:'$mode',theme:'${theme.jsValue}',adblock:$adblock});}"
+        val js = "window.__VP_COSMETIC_CSS__=$cssJson;window.__VP_SITE_RULE__=$ruleJson;" +
+            "if(window.__vpControl){window.__vpControl.setConfig({enabled:$enabled,mode:'$mode',theme:'${theme.jsValue}',adblock:$adblock});}"
         webView.evaluateJavascript(js, null)
     }
 

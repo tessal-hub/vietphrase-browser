@@ -84,16 +84,24 @@
             if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
             return;
         }
-        if (existing) return;
-        var css = [
-            "ins.adsbygoogle, .adsbygoogle, [id*='google_ads'], [id*='BAIDU_SSP'], [id*='cpro_'],",
-            ".ad-banner, .ad-wrap, .ad_box, .adsbox, .float-ad, .fixed-ad, .pop-ad, .ad-container,",
-            "[class*='advert'], [id*='ad_bottom'], [id*='ad_top'], [id*='floatAd'],",
-            "iframe[src*='googlesyndication'], iframe[src*='doubleclick'], iframe[src*='pos.baidu'],",
-            "iframe[src*='cpro.baidu'], iframe[src*='popads'], iframe[src*='taboola'] {",
-            "  display: none !important; visibility: hidden !important; height: 0 !important; min-height: 0 !important;",
-            "}"
-        ].join("\n");
+        var rule = window.__VP_SITE_RULE__ || null;
+        var extra = (rule && rule.extraCss) ? ("\n" + rule.extraCss) : "";
+        var baseCss = (typeof window.__VP_COSMETIC_CSS__ === "string" && window.__VP_COSMETIC_CSS__.length > 0)
+            ? window.__VP_COSMETIC_CSS__
+            : [
+                "ins.adsbygoogle, .adsbygoogle, [id*='google_ads'], [id*='BAIDU_SSP'], [id*='cpro_'],",
+                ".ad-banner, .ad-wrap, .ad_box, .adsbox, .float-ad, .fixed-ad, .pop-ad, .ad-container,",
+                "[class*='advert'], [id*='ad_bottom'], [id*='ad_top'], [id*='floatAd'],",
+                "iframe[src*='googlesyndication'], iframe[src*='doubleclick'], iframe[src*='pos.baidu'],",
+                "iframe[src*='cpro.baidu'], iframe[src*='popads'], iframe[src*='taboola'] {",
+                "  display: none !important; visibility: hidden !important; height: 0 !important; min-height: 0 !important;",
+                "}"
+            ].join("\n");
+        var css = baseCss + extra;
+        if (existing) {
+            existing.textContent = css;
+            return;
+        }
         var style = document.createElement("style");
         style.id = ADBLOCK_STYLE_ID;
         style.textContent = css;
@@ -726,7 +734,9 @@
     }
 
     function extractArticleFromDoc(doc, pageUrl) {
-        var titleEl = doc.querySelector("h1");
+        var rule = (doc === document && window.__VP_SITE_RULE__) ? window.__VP_SITE_RULE__ : null;
+        var titleEl = (rule && rule.titleSelector) ? doc.querySelector(rule.titleSelector) : null;
+        if (!titleEl) titleEl = doc.querySelector("h1");
         var titleOrig = "";
         if (titleEl) {
             var tw = doc.createTreeWalker(titleEl, NodeFilter.SHOW_TEXT, null, false);
@@ -739,8 +749,11 @@
         titleOrig = (titleOrig || (isLive ? origTitle : "") || doc.title || "").trim();
         var titleVi = (titleEl ? titleEl.textContent : doc.title || "").trim();
 
-        // Find primary content container
-        var container = doc.querySelector("#chaptercontent, #content, .read-content, .content-body, .chapter-content, article, main");
+        // Find primary content container (dynamic Site Rule first, then generic heuristics)
+        var container = (rule && rule.contentSelector) ? doc.querySelector(rule.contentSelector) : null;
+        if (!container) {
+            container = doc.querySelector("#chaptercontent, #content, .read-content, .content-body, .chapter-content, article, main");
+        }
         if (!container) {
             var bestScore = 0;
             var candidates = doc.querySelectorAll("div, section");
@@ -761,6 +774,10 @@
         }
         if (!container) container = doc.body;
 
+        var skipSelectors = (rule && Array.isArray(rule.removeSelectors) && rule.removeSelectors.length > 0)
+            ? rule.removeSelectors.join(", ")
+            : "";
+
         var origParagraphs = [];
         function collectOrigText(node) {
             var out = "";
@@ -771,6 +788,7 @@
                     acceptNode: function (n) {
                         var p = n.parentNode;
                         if (!p || shouldSkipElement(p)) return NodeFilter.FILTER_REJECT;
+                        if (skipSelectors && p.closest && p.closest(skipSelectors)) return NodeFilter.FILTER_REJECT;
                         var tag = p.tagName ? p.tagName.toUpperCase() : "";
                         if (tag === "BUTTON" || tag === "INPUT" || tag === "SELECT") return NodeFilter.FILTER_REJECT;
                         return NodeFilter.FILTER_ACCEPT;
@@ -791,6 +809,7 @@
                 for (var i = 0; i < blocks.length; i++) {
                     var b = blocks[i];
                     if (shouldSkipElement(b)) continue;
+                    if (skipSelectors && b.closest && b.closest(skipSelectors)) continue;
                     var t = collectOrigText(b);
                     if (t.length > 0) origParagraphs.push(t);
                 }
@@ -808,6 +827,14 @@
 
         var prevUrl = "";
         var nextUrl = "";
+        if (rule && rule.prevSelector) {
+            var prevEl = doc.querySelector(rule.prevSelector);
+            if (prevEl) prevUrl = resolveHref(prevEl.getAttribute("href") || prevEl.href || "", pageUrl);
+        }
+        if (rule && rule.nextSelector) {
+            var nextEl = doc.querySelector(rule.nextSelector);
+            if (nextEl) nextUrl = resolveHref(nextEl.getAttribute("href") || nextEl.href || "", pageUrl);
+        }
         var links = doc.querySelectorAll("a[href]");
         for (var l = 0; l < links.length; l++) {
             var a = links[l];
@@ -880,6 +907,9 @@
         },
         reconvertAll: function () {
             reconvertAll();
+        },
+        applyCosmetic: function () {
+            applyAdblockCss(state.adblock);
         },
         rescanNow: function () {
             applyUnlockSelection();

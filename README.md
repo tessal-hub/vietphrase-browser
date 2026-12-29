@@ -21,8 +21,10 @@ Mở trực tiếp trang web tiếng Trung (bách khoa, bài viết, tài liệu
 - **Đọc song ngữ Trung–Việt từng đoạn (`Song ngữ`) & Pinyin offline (`Pinyin`):**
   - Bật/tắt **`Song ngữ`** để đối chiếu chữ Hán gốc ngay trên bản dịch tiếng Việt trong Chế độ Đọc tập trung.
   - Bật/tắt **`Pinyin`** (từ thanh dưới hoặc trong menu **`Aa`**) để hiện phiên âm **Pinyin có thanh điệu** (`ā á ǎ à`) bằng Android ICU `Transliterator("Han-Latin")` ngay trên thiết bị (Android 10+, không làm phình dung lượng APK, hỗ trợ cả Giản thể và Phồn thể). Khi bật cùng `Song ngữ`, ứng dụng hiển thị 3 tầng học tập: **Pinyin → Chữ Hán → Tiếng Việt**.
-- **Tách từ & Sổ tay từ vựng / thuật ngữ cá nhân:**
-  - Nhấn giữ bất kỳ đoạn văn nào (hoặc bôi đen trực tiếp trên web) để mở hộp **Thêm Name / Sửa từ** với các chip ánh xạ **Trung ↔ Việt** từng cụm từ và **dòng Pinyin tự động cập nhật** khi bạn chọn hoặc chỉnh biên từ.
+- **Tách từ, Hán–Việt & Sổ tay từ vựng / Sentence Mining 1 chạm (Anki):**
+  - Nhấn giữ bất kỳ đoạn văn nào (hoặc bôi đen trực tiếp trên web) để mở hộp **Thêm Name / Sửa từ** với các chip ánh xạ **Trung ↔ Việt**, **Pinyin có thanh điệu** và **Hán–Việt từng chữ** (lõi C++ `nativeToHanViet` hỗ trợ cả Phồn thể → Giản thể → Hán–Việt).
+  - Bấm **`+ Lưu thẻ Anki (từ + câu gốc + nghĩa)`** để đẩy thẳng thẻ sang **AnkiDroid** (qua ContentProvider API) hoặc tự động lưu vào tệp `vietphrase_cards.tsv` tương thích Anki Desktop/Mobile.
+  - **Auto-NER gợi ý Name 1 chạm:** tự phát hiện tên môn phái, địa danh, cảnh giới, bảo vật, danh hiệu trong chương đang đọc để duyệt nhanh vào `Names` riêng của truyện (`Tủ → Names` hoặc menu `Aa`).
   - Lưu nghĩa riêng theo từng đầu sách/chủ đề hoặc áp dụng cho **Mọi trang**; hỗ trợ nhập/xuất `Names.txt` và sao lưu toàn bộ dữ liệu bằng 1 file `.json`.
 - **Tự động chuyển Phồn thể → Giản thể (`T2S`):**
   - Lõi C++ tích hợp sẵn bảng **`T2S` (2.965 ký tự)** giúp người học đọc hiểu mượt cả tài liệu **Giản thể** (Đại lục) lẫn **Phồn thể** (Đài Loan) — đồng thời tự chuẩn hoá trước khi khớp từ điển & AI.
@@ -39,7 +41,12 @@ Mở trực tiếp trang web tiếng Trung (bách khoa, bài viết, tài liệu
 - **Luyện nghe thụ động & Trải nghiệm đọc tập trung:**
   - Đọc giọng nói chạy nền (`MediaPlayback` + hẹn giờ tắt `15 / 30 / 60` phút + chỉnh tốc độ).
   - 4 màu nền giấy đạt chuẩn **WCAG 2.1 AA** (`Sáng`, `Sepia`, `Tối`, `AMOLED`), giới hạn độ rộng dòng `640dp`, lật trang bằng phím âm lượng.
-  - Tích hợp **AdBlock**, bẻ khoá chống copy (`user-select: none`), lọc dòng quảng cáo rác (`记住网址`, `本章未完`, URL thừa...), tải trước trang sau, và đa tab (1–5 tab).
+  - Tích hợp **AdBlock cosmetic CSS** (`adblock_cosmetic.css` chặn banner chen giữa, popup, nút tải app giả), **Site Rules JSON động** (`site_rules.json` cho phép nạp rule tùy chỉnh không cần cài lại APK), bẻ khoá chống copy (`user-select: none`), lọc dòng quảng cáo rác (`记住网址`, `本章未完`, URL thừa...), tải trước trang sau, và đa tab (1–5 tab).
+- **Tải offline hàng loạt & Xuất sách `.EPUB` / `.TXT`:**
+  - Trong **Tủ → Tủ truyện**, tải liên tiếp **10 / 25 / 50 chương** lưu cục bộ và xuất thẳng ra **EPUB 3** hoặc **UTF-8 TXT** (hỗ trợ cả bản đơn ngữ Việt lẫn **song ngữ Trung–Việt** cho Moon+ Reader, KOReader, Kindle, Calibre).
+- **APK gọn nhẹ (R8 shrinking) & Kiểm thử tự động (CI):**
+  - Bản Release bật **R8 + resource shrinking** với keep rules đầy đủ cho JNI (`NativeVietPhraseEngine`, `LocalLlamaEngine`), `@JavascriptInterface`, và dữ liệu → dung lượng giảm ~40% (**`25.1 MB → ~15.1 MB`**).
+  - Kèm **C++ host regression tests (CTest)**, **JVM unit tests (JUnit)** và **GitHub Actions CI** (`.github/workflows/android-ci.yml`).
 
 ---
 

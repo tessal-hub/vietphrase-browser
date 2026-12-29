@@ -1,0 +1,102 @@
+[
+  {
+    "name": "Czbooks",
+    "hostPatterns": ["czbooks.net"],
+    "titleSelector": ".title, h1",
+    "contentSelector": ".content",
+    "removeSelectors": [".ad", ".ad-box", ".notice", ".chapter-nav"],
+    "prevSelector": ".prev-chapter a, a.prev",
+    "nextSelector": ".next-chapter a, a.next",
+    "extraCss": ".ad, .ad-box, .floating-banner, .notice { display: none !important; }"
+  },
+  {
+    "name": "Twkan",
+    "hostPatterns": ["twkan.com"],
+    "titleSelector": "h1.hide720, .txtnav h1, h1",
+    "contentSelector": ".txtnav, #content",
+    "removeSelectors": [".txtinfo", ".txtad", ".hide720", ".contentadv", ".bottom-ad"],
+    "prevSelector": ".page1 a:first-child",
+    "nextSelector": ".page1 a:last-child",
+    "extraCss": ".txtad, .contentadv, .bottom-ad, .top-ad { display: none !important; }"
+  },
+  {
+    "name": "69Shuba",
+    "hostPatterns": ["69shuba.com", "69yuedu.net", "69shuba.cx", "69shuba.pro"],
+    "titleSelector": ".txtnav h1, h1",
+    "contentSelector": ".txtnav, #chaptercontent, #content",
+    "removeSelectors": [".txtinfo", ".txtad", ".hide720", ".contentadv", ".bottom-ad", ".tools"],
+    "prevSelector": ".page1 a:first-child",
+    "nextSelector": ".page1 a:last-child",
+    "extraCss": ".txtad, .contentadv, .bottom-ad, .ad_box, .app-download { display: none !important; }"
+  },
+  {
+    "name": "Piaotia",
+    "hostPatterns": ["piaotia.com"],
+    "titleSelector": "h1",
+    "contentSelector": "#content",
+    "removeSelectors": [".toplink", ".bottomlink", ".ad", "table"],
+    "prevSelector": ".toplink a:nth-child(1)",
+    "nextSelector": ".toplink a:nth-child(3)",
+    "extraCss": "#guild, #shop, #center_tip { display: none !important; }"
+  },
+  {
+    "name": "Uukanshu",
+    "hostPatterns": ["uukanshu.cc", "uukanshu.com"],
+    "titleSelector": "#timu, h1",
+    "contentSelector": "#contentbox, #content",
+    "removeSelectors": [".ad_content", ".ad", ".box_ad"],
+    "prevSelector": "a#prev, .pre a",
+    "nextSelector": "a#next, .next a",
+    "extraCss": ".ad_content, .box_ad, .fixed-ad { display: none !important; }"
+  },
+  {
+    "name": "23us",
+    "hostPatterns": ["23us.so", "23us.com"],
+    "titleSelector": "h1",
+    "contentSelector": "#contents, #content",
+    "removeSelectors": [".ad", ".ad_box"],
+    "prevSelector": "#footlink a:first-child",
+    "nextSelector": "#footlink a:last-child",
+    "extraCss": "#adright, .ad_box { display: none !important; }"
+  },
+  {
+    "name": "Xbanxia",
+    "hostPatterns": ["xbanxia.com"],
+    "titleSelector": "#nr_title, h1",
+    "contentSelector": "#nr1, #nr, .content",
+    "removeSelectors": [".ad", ".chapter-ad"],
+    "prevSelector": "#pt_prev",
+    "nextSelector": "#pt_next",
+    "extraCss": ".nr_ad, .ad-wrap { display: none !important; }"
+  },
+  {
+    "name": "Shuhaige",
+    "hostPatterns": ["shuhaige.net"],
+    "titleSelector": ".bookname h1, h1",
+    "contentSelector": "#content, .content",
+    "removeSelectors": [".bottem1", ".bottem2", ".ad"],
+    "prevSelector": ".bottem2 a:nth-child(1)",
+    "nextSelector": ".bottem2 a:nth-child(3)",
+    "extraCss": ".ad, .read_ad, .bottem_ad { display: none !important; }"
+  },
+  {
+    "name": "Sto",
+    "hostPatterns": ["sto.cx"],
+    "titleSelector": "h1, .bookbox h1",
+    "contentSelector": "#BookContent, #content",
+    "removeSelectors": [".ad", ".pagebox"],
+    "prevSelector": "a.prev",
+    "nextSelector": "a.next",
+    "extraCss": ".ad, .adv { display: none !important; }"
+  },
+  {
+    "name": "Wikipedia ZH",
+    "hostPatterns": ["zh.m.wikipedia.org", "zh.wikipedia.org"],
+    "titleSelector": "#firstHeading, .page-heading h1, h1",
+    "contentSelector": "#mw-content-text, .mw-parser-output, article",
+    "removeSelectors": [".navbox", ".reflist", ".mw-editsection", ".infobox", ".ambox", ".toc", "sup.reference"],
+    "prevSelector": "",
+    "nextSelector": "",
+    "extraCss": ".mw-editsection, .ambox { opacity: 0.75; }"
+  }
+]

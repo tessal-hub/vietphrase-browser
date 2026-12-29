@@ -3,6 +3,7 @@
 #include "syntax_rewriter.h"
 #include "utf8_utils.h"
 
+#include <mutex>
 #include <sstream>
 #include <unordered_map>
 

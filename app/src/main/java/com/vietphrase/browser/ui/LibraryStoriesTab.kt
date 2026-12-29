@@ -1,0 +1,194 @@
+package com.vietphrase.browser.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.vietphrase.browser.data.StoryProfile
+
+@Composable
+internal fun LibraryStoriesTab(
+    allProfiles: List<StoryProfile>,
+    activeProfileId: Long?,
+    batchDownloading: Boolean,
+    batchStatusText: String,
+    batchProgress: Float,
+    savedBatchChapterCount: Int,
+    onContinueStory: (StoryProfile) -> Unit,
+    onExportBackupJson: () -> Unit,
+    onImportBackupJson: () -> Unit,
+    onStartBatchDownload: (maxChapters: Int) -> Unit = {},
+    onCancelBatchDownload: () -> Unit = {},
+    onExportEpub: () -> Unit = {},
+    onExportTxt: () -> Unit = {}
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(onClick = onExportBackupJson, modifier = Modifier.weight(1f)) {
+                Text("Sao lưu .json", fontSize = 12.sp)
+            }
+            OutlinedButton(onClick = onImportBackupJson, modifier = Modifier.weight(1f)) {
+                Text("Khôi phục .json", fontSize = 12.sp)
+            }
+        }
+
+        // Batch offline download & EPUB/TXT export panel
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Tải offline & Xuất sách (EPUB / TXT)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = if (savedBatchChapterCount > 0) "Đã lưu offline $savedBatchChapterCount chương cho truyện hiện tại."
+                else "Tải liên tiếp từ trang đang mở hoặc xuất ngay chương đang đọc.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (batchDownloading) {
+                LinearProgressIndicator(
+                    progress = { batchProgress.coerceIn(0.05f, 1f) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = batchStatusText,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    TextButton(onClick = onCancelBatchDownload) {
+                        Text("Dừng", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(onClick = { onStartBatchDownload(10) }, modifier = Modifier.weight(1f)) {
+                        Text("Tải 10", fontSize = 12.sp)
+                    }
+                    OutlinedButton(onClick = { onStartBatchDownload(25) }, modifier = Modifier.weight(1f)) {
+                        Text("Tải 25", fontSize = 12.sp)
+                    }
+                    OutlinedButton(onClick = { onStartBatchDownload(50) }, modifier = Modifier.weight(1f)) {
+                        Text("Tải 50", fontSize = 12.sp)
+                    }
+                }
+                if (batchStatusText.isNotBlank()) {
+                    Text(batchStatusText, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(onClick = onExportEpub, modifier = Modifier.weight(1f)) {
+                    Text("Xuất .EPUB", fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = onExportTxt, modifier = Modifier.weight(1f)) {
+                    Text("Xuất .TXT", fontSize = 12.sp)
+                }
+            }
+        }
+
+        HorizontalDivider()
+
+        if (allProfiles.isEmpty()) {
+            Text(
+                text = "Tủ truyện đang trống. Mở một trang truyện và lưu Name hoặc dấu trang để ghim vào tủ.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            return
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(allProfiles, key = { it.id }) { p ->
+                val isActive = p.id == activeProfileId
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isActive) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = p.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = p.lastTitle.ifBlank { p.lastUrl },
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val modeTag = if (p.lastInReader) " · Chế độ Đọc" else if (p.lastScrollY > 0) " · Cuộn ${p.lastScrollY}px" else ""
+                        Text(
+                            text = "${p.nameCount} Name$modeTag",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Button(onClick = { onContinueStory(p) }) {
+                        Text("Đọc tiếp", fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}

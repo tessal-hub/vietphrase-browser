@@ -1,0 +1,80 @@
+/* VietPhrase Browser — Upgraded Cosmetic AdBlock CSS (EasyList / AdGuard CN reading focus) */
+
+/* Global ad networks & SDK containers */
+ins.adsbygoogle,
+.adsbygoogle,
+[id*='google_ads'],
+[id*='BAIDU_SSP'],
+[id*='cpro_'],
+[class*='google-auto-placed'],
+div[data-ad-slot],
+div[data-ad-client],
+div[data-ad-unit],
+iframe[src*='googlesyndication'],
+iframe[src*='doubleclick'],
+iframe[src*='pos.baidu'],
+iframe[src*='cpro.baidu'],
+iframe[src*='popads'],
+iframe[src*='taboola'],
+iframe[src*='outbrain'],
+iframe[src*='exoclick'],
+iframe[src*='juicyads'],
+iframe[src*='adservice'],
+iframe[src*='mgid'] {
+  display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  max-height: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Pirate novel inline & sticky banners, fake app-download bars, floating widgets */
+.ad-banner,
+.ad-wrap,
+.ad_box,
+.adsbox,
+.ad-container,
+.ad-slot,
+.ad_content,
+.ad_top,
+.ad_bottom,
+.ad_footer,
+.ad-footer,
+.float-ad,
+.fixed-ad,
+.pop-ad,
+.popup-ad,
+.bottem_ad,
+.bottom_ad,
+.top_ad,
+.tuijian,
+.app-download,
+.app-banner,
+.download-app,
+.open-app,
+.down_app,
+.read-ad,
+.chapter-ad,
+#chapter_tip,
+#ad_bottom,
+#ad_top,
+#floatAd,
+#adbox,
+#bottom_ad,
+#top_ad,
+[class*='advert'],
+[class*='ad-fixed'],
+[class*='floating-ad'],
+[id*='ad_wrap'],
+[id*='float_ad'],
+[id*='banner_ad'],
+[id*='pop_ad'] {
+  display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  max-height: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
+}

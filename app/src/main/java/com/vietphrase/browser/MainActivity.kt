@@ -45,6 +45,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.vietphrase.browser.browser.AdBlockEngine
+import com.vietphrase.browser.browser.BatchChapterDownloader
 import com.vietphrase.browser.browser.BrowserTab
 import com.vietphrase.browser.browser.BrowserUiState
 import com.vietphrase.browser.browser.ChapterPreloader
@@ -53,6 +54,7 @@ import com.vietphrase.browser.browser.ReaderArticle
 import com.vietphrase.browser.browser.ReaderTheme
 import com.vietphrase.browser.browser.ResolvedSelection
 import com.vietphrase.browser.browser.SelectionNameResolver
+import com.vietphrase.browser.browser.SiteRuleRegistry
 import com.vietphrase.browser.browser.TabManager
 import com.vietphrase.browser.browser.WebViewConvertBridge
 import com.vietphrase.browser.data.BookmarkItem
@@ -67,7 +69,11 @@ import com.vietphrase.browser.engine.AlignedResult
 import com.vietphrase.browser.engine.AlignedSpan
 import com.vietphrase.browser.engine.AnkiHelper
 import com.vietphrase.browser.engine.AnkiResult
+import com.vietphrase.browser.engine.AutoNerExtractor
+import com.vietphrase.browser.engine.ChapterExporter
+import com.vietphrase.browser.engine.ExportChapter
 import com.vietphrase.browser.engine.FlashcardDraft
+import com.vietphrase.browser.engine.NerCandidate
 import com.vietphrase.browser.engine.BenchmarkResult
 import com.vietphrase.browser.engine.BootstrapReport
 import com.vietphrase.browser.engine.ConvertMode
@@ -104,6 +110,7 @@ class MainActivity : ComponentActivity() {
     private val engine by lazy { NativeVietPhraseEngine() }
     private val localLlama by lazy { LocalLlamaEngine() }
     private val adBlockEngine by lazy { AdBlockEngine(applicationContext) }
+    private val siteRuleRegistry by lazy { SiteRuleRegistry(applicationContext) }
     private val repo by lazy { BrowserRepository(applicationContext) }
 
     override fun onDestroy() {
@@ -430,6 +437,7 @@ class MainActivity : ComponentActivity() {
                         engine = engine,
                         adBlockEngine = adBlockEngine,
                         scope = scope,
+                        siteRuleRegistry = siteRuleRegistry,
                         onStateUpdate = { reducer -> updateActiveTabState(reducer) },
                         onPageNavigated = { url, title -> syncPageWithDb(url, title) }
                     )
@@ -904,6 +912,141 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                var nerCandidates by remember { mutableStateOf<List<NerCandidate>>(emptyList()) }
+                var batchDownloading by remember { mutableStateOf(false) }
+                var batchStatusText by remember { mutableStateOf("") }
+                var batchProgress by remember { mutableFloatStateOf(0f) }
+                var savedBatchChapterCount by remember { mutableIntStateOf(0) }
+                val batchCancelFlag = remember { AtomicBoolean(false) }
+                var siteRuleCount by remember { mutableIntStateOf(siteRuleRegistry.ruleCount) }
+
+                LaunchedEffect(readerArticle?.pageUrl, activeNameEntries.size) {
+                    val art = readerArticle
+                    if (art == null) {
+                        nerCandidates = emptyList()
+                    } else {
+                        val existing = activeNameEntries.map { it.zhKey }.toSet()
+                        nerCandidates = withContext(Dispatchers.Default) {
+                            AutoNerExtractor.extractCandidates(
+                                origParagraphs = art.origParagraphs,
+                                toSimplified = { engine.toSimplified(it) },
+                                toHanViet = { engine.toHanViet(it) },
+                                existingNames = existing
+                            )
+                        }
+                    }
+                }
+
+                LaunchedEffect(activeProfile?.id, batchDownloading) {
+                    val pid = activeProfile?.id
+                    savedBatchChapterCount = if (pid == null) 0 else withContext(Dispatchers.IO) {
+                        BatchChapterDownloader.countSavedChapters(this@MainActivity, pid)
+                    }
+                }
+
+                val importSiteRulesLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri == null) return@rememberLauncherForActivityResult
+                    scope.launch {
+                        val raw = withContext(Dispatchers.IO) {
+                            runCatching {
+                                contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                            }.getOrNull()
+                        }
+                        val count = if (raw.isNullOrBlank()) 0 else runCatching { siteRuleRegistry.importCustomRules(raw) }.getOrDefault(0)
+                        siteRuleCount = siteRuleRegistry.ruleCount
+                        Toast.makeText(
+                            this@MainActivity,
+                            if (count > 0) "Đã nạp $count rule tùy chỉnh (tổng $siteRuleCount)" else "File site_rules.json không hợp lệ",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+
+                fun gatherExportChapters(): Pair<String, List<ExportChapter>> {
+                    val prof = activeProfile
+                    val saved = if (prof != null) BatchChapterDownloader.loadSavedChapters(this@MainActivity, prof.id) else emptyList()
+                    if (saved.isNotEmpty()) {
+                        val title = prof?.title ?: "VietPhrase Book"
+                        return title to saved.map {
+                            ExportChapter(it.titleOrig, it.titleVi, it.origParagraphs, it.vpParagraphs)
+                        }
+                    }
+                    val art = readerArticle
+                    if (art != null) {
+                        return (prof?.title ?: art.titleVi.ifBlank { "VietPhrase Chapter" }) to listOf(
+                            ExportChapter(
+                                art.titleOrig,
+                                art.titleVi,
+                                art.origParagraphs,
+                                art.displayParagraphs(readerUseAi)
+                            )
+                        )
+                    }
+                    return "VietPhrase" to emptyList()
+                }
+
+                val exportEpubLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.CreateDocument("application/epub+zip")
+                ) { uri ->
+                    if (uri == null) return@rememberLauncherForActivityResult
+                    scope.launch {
+                        val (bookTitle, chapters) = withContext(Dispatchers.IO) { gatherExportChapters() }
+                        if (chapters.isEmpty()) {
+                            Toast.makeText(this@MainActivity, "Hãy mở 1 chương hoặc tải offline trước khi xuất", Toast.LENGTH_SHORT).show()
+                            return@launch
+                        }
+                        val ok = withContext(Dispatchers.IO) {
+                            runCatching {
+                                contentResolver.openOutputStream(uri)?.use { out ->
+                                    ChapterExporter.writeEpub(
+                                        bookTitle = bookTitle,
+                                        chapters = chapters,
+                                        includeBilingual = readerBilingual,
+                                        outputStream = out
+                                    )
+                                } != null
+                            }.getOrDefault(false)
+                        }
+                        Toast.makeText(
+                            this@MainActivity,
+                            if (ok) "Đã xuất ${chapters.size} chương sang .EPUB!" else "Lỗi ghi file EPUB",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+
+                val exportTxtLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.CreateDocument("text/plain")
+                ) { uri ->
+                    if (uri == null) return@rememberLauncherForActivityResult
+                    scope.launch {
+                        val (bookTitle, chapters) = withContext(Dispatchers.IO) { gatherExportChapters() }
+                        if (chapters.isEmpty()) {
+                            Toast.makeText(this@MainActivity, "Hãy mở 1 chương hoặc tải offline trước khi xuất", Toast.LENGTH_SHORT).show()
+                            return@launch
+                        }
+                        val ok = withContext(Dispatchers.IO) {
+                            runCatching {
+                                contentResolver.openOutputStream(uri)?.use { out ->
+                                    ChapterExporter.writeTxt(
+                                        bookTitle = bookTitle,
+                                        chapters = chapters,
+                                        includeBilingual = readerBilingual,
+                                        outputStream = out
+                                    )
+                                } != null
+                            }.getOrDefault(false)
+                        }
+                        Toast.makeText(
+                            this@MainActivity,
+                            if (ok) "Đã xuất ${chapters.size} chương sang .TXT!" else "Lỗi ghi file TXT",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+
                 val exportBackupLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.CreateDocument("application/json")
                 ) { uri ->
@@ -1114,6 +1257,7 @@ class MainActivity : ComponentActivity() {
                             useSerif = readerUseSerif,
                             bilingualMode = readerBilingual,
                             showPinyin = readerShowPinyin,
+                            nerCount = nerCandidates.size,
                             volumeScrollEnabled = volumeScrollEnabled,
                             volumeScrollSeq = volumeScrollSeq,
                             volumeScrollDir = volumeScrollDir,
@@ -1151,6 +1295,13 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             onToggleVolumeScroll = { volumeScrollEnabled = !volumeScrollEnabled },
+                            onOpenAutoNer = {
+                                scope.launch {
+                                    refreshLibraryLists()
+                                    libraryInitialTab = 1
+                                    showLibrary = true
+                                }
+                            },
                             onRequestAiPolish = { requestAiPolishOnReader() },
                             onCancelAiPolish = {
                                 polishCancelFlag.set(true)
@@ -1317,6 +1468,7 @@ class MainActivity : ComponentActivity() {
                             allProfiles = allProfiles,
                             storyNames = activeNameEntries,
                             globalOverrides = globalOverrides,
+                            nerCandidates = nerCandidates,
                             bookmarks = bookmarks,
                             history = history,
                             engineStats = bootstrap?.stats ?: EngineStats(),
@@ -1332,6 +1484,11 @@ class MainActivity : ComponentActivity() {
                             importInProgress = importInProgress,
                             importStatusMessage = importStatusMessage,
                             importProgress = importProgress,
+                            siteRuleCount = siteRuleCount,
+                            batchDownloading = batchDownloading,
+                            batchStatusText = batchStatusText,
+                            batchProgress = batchProgress,
+                            savedBatchChapterCount = savedBatchChapterCount,
                             onDismiss = { showLibrary = false },
                             onContinueStory = { profile ->
                                 scope.launch {
@@ -1348,6 +1505,63 @@ class MainActivity : ComponentActivity() {
                             },
                             onImportBackupJson = {
                                 importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            },
+                            onStartBatchDownload = { maxCh ->
+                                val startUrl = (readerArticle?.pageUrl?.takeIf { it.isNotBlank() }
+                                    ?: browserState.currentUrl)
+                                if (startUrl.isBlank() || BrowserUiState.isHomeUrl(startUrl)) {
+                                    Toast.makeText(this@MainActivity, "Hãy mở 1 chương truyện trước khi tải offline", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    batchCancelFlag.set(false)
+                                    batchDownloading = true
+                                    batchProgress = 0f
+                                    batchStatusText = "Bắt đầu tải $maxCh chương..."
+                                    scope.launch {
+                                        val prof = activeProfile ?: repo.getOrCreateProfileForUrl(
+                                            startUrl,
+                                            readerArticle?.titleVi ?: browserState.pageTitle
+                                        ).also {
+                                            applyProfileAndOverridesToEngine(it)
+                                            refreshLibraryLists()
+                                        }
+                                        val saved = BatchChapterDownloader.downloadBatch(
+                                            context = applicationContext,
+                                            profileId = prof.id,
+                                            startUrl = startUrl,
+                                            maxChapters = maxCh,
+                                            engine = engine,
+                                            modeFlags = currentModeFlags(),
+                                            cancelFlag = batchCancelFlag
+                                        ) { prog ->
+                                            withContext(Dispatchers.Main) {
+                                                batchProgress = prog.done.toFloat() / prog.total.coerceAtLeast(1)
+                                                batchStatusText = "Đã tải ${prog.done}/${prog.total}: ${prog.currentTitle}"
+                                            }
+                                        }
+                                        batchDownloading = false
+                                        savedBatchChapterCount = saved.size
+                                        batchStatusText = if (saved.isNotEmpty()) {
+                                            "Hoàn tất lưu offline ${saved.size} chương!"
+                                        } else {
+                                            "Không trích xuất được chương từ trang hiện tại"
+                                        }
+                                    }
+                                }
+                            },
+                            onCancelBatchDownload = {
+                                batchCancelFlag.set(true)
+                                batchStatusText = "Đang dừng tải..."
+                            },
+                            onExportEpub = {
+                                val slug = (activeProfile?.title ?: "vietphrase_book").replace(Regex("[^\\p{L}\\p{N}_-]+"), "_").take(32)
+                                exportEpubLauncher.launch("${slug}.epub")
+                            },
+                            onExportTxt = {
+                                val slug = (activeProfile?.title ?: "vietphrase_book").replace(Regex("[^\\p{L}\\p{N}_-]+"), "_").take(32)
+                                exportTxtLauncher.launch("${slug}.txt")
+                            },
+                            onImportSiteRulesJson = {
+                                importSiteRulesLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                             },
                             onSelectProfile = { profile ->
                                 scope.launch {

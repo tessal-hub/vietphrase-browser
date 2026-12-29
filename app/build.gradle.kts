@@ -12,8 +12,8 @@ android {
         applicationId = "com.vietphrase.browser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "2.3.0-rc1"
+        versionCode = 4
+        versionName = "2.3.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -85,5 +85,6 @@ dependencies {
     implementation("androidx.webkit:webkit:1.13.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

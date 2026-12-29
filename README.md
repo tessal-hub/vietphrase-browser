@@ -106,9 +106,10 @@ Thiết bị thử nghiệm: **LG LM-Q920N** (Snapdragon 765G, 6 GB RAM, Android
 
 ## Cài đặt nhanh
 
-1. Tải file APK mới nhất từ trang **[Releases](https://github.com/tessal-hub/vietphrase-browser/releases)** và cài lên điện thoại Android (`arm64-v8a`, Android 8.0+; tính năng Pinyin offline cần Android 10+).
-2. Lần mở đầu app tự nạp bộ từ điển offline tích hợp sẵn (~vài giây).
-3. *(Tuỳ chọn — AI dịch ngữ cảnh)* Xem hướng dẫn kết nối model offline hoặc online ngay bên dưới.
+1. Tải **1 trong 2 bản APK** từ trang **[Releases](https://github.com/tessal-hub/vietphrase-browser/releases)** (`arm64-v8a`, Android 8.0+; Pinyin offline cần Android 10+):
+   - **`Lite` (`~7.4 MB`)**: siêu nhẹ, có sẵn từ điển cơ bản; tải bộ FULL `8.1 MB` trong **Tủ → Từ điển** khi cần.
+   - **`Full` (`~15.1 MB`)**: đóng gói sẵn **628.665 mục VietPhrase + 186.584 Names + 17.053 âm Hán–Việt + 39 Luật Nhân**, cài xong dùng offline 100% không cần tải thêm.
+2. *(Tuỳ chọn — AI dịch ngữ cảnh)* Xem hướng dẫn kết nối model offline hoặc online ngay bên dưới.
 
 ---
 

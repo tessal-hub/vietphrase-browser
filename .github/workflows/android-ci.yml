@@ -41,11 +41,18 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.9.3'
-      - name: Run JVM Unit Tests & Build APKs
-        run: gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon
-      - name: Upload R8 Release APK artifact
+      - name: Fetch full dictionary pack for full flavor
+        run: |
+          mkdir -p app/src/full/assets/dict
+          curl -fsSL -o app/src/full/assets/dict/full_pack.zip \
+            https://github.com/tessal-hub/vietphrase-browser/releases/download/dict-pack-v5/full_pack.zip
+      - name: Run JVM Unit Tests & Build Lite + Full R8 APKs
+        run: gradle testLiteDebugUnitTest assembleLiteRelease assembleFullRelease --no-daemon
+      - name: Upload R8 Release APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: app-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
+          name: app-release-apks
+          path: |
+            app/build/outputs/apk/lite/release/app-lite-release.apk
+            app/build/outputs/apk/full/release/app-full-release.apk
           retention-days: 7

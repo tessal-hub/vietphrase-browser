@@ -29,3 +29,6 @@ app/src/main/cpp/third_party/llama.cpp/
 .DS_Store
 Thumbs.db
 *.log
+
+# Full-flavor bundled dictionary pack (hosted on GitHub Releases dict-pack-v5)
+app/src/full/assets/dict/full_pack.zip

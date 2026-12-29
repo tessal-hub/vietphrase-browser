@@ -35,6 +35,16 @@ android {
         }
     }
 
+    flavorDimensions += "dict"
+    productFlavors {
+        create("lite") {
+            dimension = "dict"
+        }
+        create("full") {
+            dimension = "dict"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true

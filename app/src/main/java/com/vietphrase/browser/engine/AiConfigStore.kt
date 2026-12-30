@@ -1,11 +1,30 @@
 package com.vietphrase.browser.engine
 
 import android.content.Context
+import java.io.File
 
 enum class AiProvider(val label: String, val defaultModel: String, val defaultBaseUrl: String) {
     LOCAL_OFFLINE("Offline (GGUF)", "HY-MT1.5-1.8B", ""),
     GEMINI("Gemini", "gemini-2.5-flash", "https://generativelanguage.googleapis.com"),
-    OPENAI_COMPATIBLE("OpenAI / API", "gpt-4o-mini", "https://api.openai.com/v1")
+    OPENAI_COMPATIBLE("OpenAI / API", "deepseek-chat", "https://api.deepseek.com/v1")
+}
+
+data class OnlinePresetSpec(
+    val label: String,
+    val provider: AiProvider,
+    val baseUrl: String,
+    val model: String
+)
+
+object OnlineAiPresets {
+    val ALL: List<OnlinePresetSpec> = listOf(
+        OnlinePresetSpec("Gemini 2.5 Flash", AiProvider.GEMINI, "https://generativelanguage.googleapis.com", "gemini-2.5-flash"),
+        OnlinePresetSpec("Gemini Flash-Lite", AiProvider.GEMINI, "https://generativelanguage.googleapis.com", "gemini-2.5-flash-lite"),
+        OnlinePresetSpec("DeepSeek V3 (Mượt nhất)", AiProvider.OPENAI_COMPATIBLE, "https://api.deepseek.com/v1", "deepseek-chat"),
+        OnlinePresetSpec("Groq Llama 70B", AiProvider.OPENAI_COMPATIBLE, "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
+        OnlinePresetSpec("OpenAI GPT-4o mini", AiProvider.OPENAI_COMPATIBLE, "https://api.openai.com/v1", "gpt-4o-mini"),
+        OnlinePresetSpec("Ollama (PC LAN)", AiProvider.OPENAI_COMPATIBLE, "http://192.168.1.10:11434/v1", "qwen2.5:7b")
+    )
 }
 
 enum class AiGenrePreset(val id: String, val label: String, val styleGuide: String) {
@@ -47,6 +66,13 @@ data class AiPolishConfig(
             AiProvider.LOCAL_OFFLINE -> localModelPath.isNotBlank()
             else -> apiKey.isNotBlank()
         }
+
+    fun isLocalModelFileValid(): Boolean {
+        val path = localModelPath.trim()
+        if (path.isBlank()) return false
+        val f = File(path)
+        return f.exists() && f.isFile && f.length() >= 10_000_000L
+    }
 }
 
 object AiConfigStore {
@@ -67,13 +93,25 @@ object AiConfigStore {
         val provider = AiProvider.entries.firstOrNull { it.name == provName } ?: AiProvider.LOCAL_OFFLINE
         val genreId = p.getString(K_GENRE, AiGenrePreset.XIANXIA.id)
         val genre = AiGenrePreset.entries.firstOrNull { it.id == genreId } ?: AiGenrePreset.XIANXIA
+
+        val fallbackBaseUrl = if (provider == AiProvider.OPENAI_COMPATIBLE) {
+            AiProvider.OPENAI_COMPATIBLE.defaultBaseUrl
+        } else {
+            AiProvider.GEMINI.defaultBaseUrl
+        }
+        val fallbackModel = if (provider == AiProvider.LOCAL_OFFLINE) {
+            AiProvider.GEMINI.defaultModel
+        } else {
+            provider.defaultModel
+        }
+
         return AiPolishConfig(
             provider = provider,
-            apiKey = p.getString(K_API_KEY, "") ?: "",
-            baseUrl = p.getString(K_BASE_URL, AiProvider.GEMINI.defaultBaseUrl)?.ifBlank { AiProvider.GEMINI.defaultBaseUrl }
-                ?: AiProvider.GEMINI.defaultBaseUrl,
-            model = p.getString(K_MODEL, AiProvider.GEMINI.defaultModel)?.ifBlank { AiProvider.GEMINI.defaultModel }
-                ?: AiProvider.GEMINI.defaultModel,
+            apiKey = SecretStore.decrypt(context, p.getString(K_API_KEY, "") ?: ""),
+            baseUrl = p.getString(K_BASE_URL, fallbackBaseUrl)?.ifBlank { fallbackBaseUrl }
+                ?: fallbackBaseUrl,
+            model = p.getString(K_MODEL, fallbackModel)?.ifBlank { fallbackModel }
+                ?: fallbackModel,
             customPrompt = p.getString(K_PROMPT, "") ?: "",
             genrePreset = genre,
             localModelPath = p.getString(K_LOCAL_PATH, "") ?: "",
@@ -86,7 +124,7 @@ object AiConfigStore {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(K_PROVIDER, cfg.provider.name)
-            .putString(K_API_KEY, cfg.apiKey.trim())
+            .putString(K_API_KEY, SecretStore.encrypt(context, cfg.apiKey.trim()))
             .putString(K_BASE_URL, cfg.baseUrl.trim())
             .putString(K_MODEL, cfg.model.trim())
             .putString(K_PROMPT, cfg.customPrompt.trim())

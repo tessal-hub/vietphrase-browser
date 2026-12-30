@@ -28,17 +28,45 @@ data class BatchDownloadProgress(
 
 object BatchChapterDownloader {
 
-    private fun storageFile(context: Context, profileId: Long): File {
-        val dir = File(context.filesDir, "offline_books").apply { mkdirs() }
-        return File(dir, "story_${profileId}.json")
-    }
+    private fun offlineDir(context: Context): File =
+        File(context.filesDir, "offline_books").apply { mkdirs() }
+
+    private fun storageFile(context: Context, profileId: Long): File =
+        File(offlineDir(context), "story_${profileId}.json")
 
     fun countSavedChapters(context: Context, profileId: Long): Int {
         val f = storageFile(context, profileId)
         if (!f.exists() || f.length() < 4) return 0
         return runCatching {
-            JSONArray(f.readText(Charsets.UTF_8)).length()
+            countChaptersInJson(f.readText(Charsets.UTF_8))
         }.getOrDefault(0)
+    }
+
+    fun countChaptersInJson(jsonText: String): Int =
+        runCatching { JSONArray(jsonText).length() }.getOrDefault(0)
+
+    fun savedChaptersSize(context: Context, profileId: Long): Long {
+        val f = storageFile(context, profileId)
+        return if (f.exists()) f.length() else 0L
+    }
+
+    fun totalSavedChapterCount(context: Context): Int =
+        offlineDir(context).listFiles { f -> f.name.startsWith("story_") && f.name.endsWith(".json") }
+            ?.sumOf { f -> runCatching { countChaptersInJson(f.readText(Charsets.UTF_8)) }.getOrDefault(0) }
+            ?: 0
+
+    fun totalSavedBytes(context: Context): Long =
+        offlineDir(context).listFiles { f -> f.name.startsWith("story_") && f.name.endsWith(".json") }
+            ?.sumOf { it.length() } ?: 0L
+
+    fun deleteSavedChapter(context: Context, profileId: Long, url: String): Boolean {
+        val remaining = loadSavedChapters(context, profileId).filter { it.url != url }
+        saveChapters(context, profileId, remaining)
+        return true
+    }
+
+    fun clearSavedChapters(context: Context, profileId: Long) {
+        saveChapters(context, profileId, emptyList())
     }
 
     fun loadSavedChapters(context: Context, profileId: Long): List<OfflineChapter> {

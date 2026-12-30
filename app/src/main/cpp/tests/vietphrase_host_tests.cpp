@@ -77,12 +77,32 @@ int main() {
         "房间=phòng\n"
         "里=trong\n"
         "第十二章=Chương 12\n"
+        "能量=năng lượng\n"
+        "利爪=lợi trảo/vuốt sắc\n"
+        "暴君=bạo quân\n"
+        "回来的时候=khi trở về\n"
+        "宗主=tông chủ\n"
+        "挑衅=khiêu khích\n"
+        "米=gạo\n"
+        "五六=năm sáu\n"
+        "半透明=bán trong suốt\n"
+        "撕裂=xé rách\n"
+        "细微=rất nhỏ\n"
+        "扭曲=vặn vẹo\n"
+        "被=bị\n"
     );
 
     writeUtf8File(
         gnTxt,
         "林动=Lâm Động\n"
         "青云宗=Thanh Vân Tông\n"
+        "罗峰=La Phong\n"
+        "能量=Energon\n"
+        "利爪=Talon\n"
+        "白银=Shirogane\n"
+        "渡鸦=Raven\n"
+        "暴君={Bạo Quân}\n"
+        "火影=Hỏa Ảnh|Naruto\n"
     );
 
     writeUtf8File(
@@ -93,6 +113,11 @@ int main() {
         "山=sơn\n"
         "峰=phong\n"
         "剑=kiếm\n"
+        "罗=la\n"
+        "白=bạch\n"
+        "银=ngân\n"
+        "渡=độ\n"
+        "鸦=nha\n"
     );
 
     writeUtf8File(
@@ -113,9 +138,9 @@ int main() {
     int64_t gnCount = vp::compileTxtToVpd(gnTxt.string(), gnVpd.string(), false);
     int64_t paCount = vp::compileTxtToVpd(paTxt.string(), paVpd.string(), false);
 
-    check(vpCount >= 20, "VpdCompiler VietPhrase", std::to_string(vpCount));
-    check(gnCount == 2, "VpdCompiler GlobalNames", std::to_string(gnCount));
-    check(paCount == 6, "VpdCompiler PhienAm", std::to_string(paCount));
+    check(vpCount >= 23, "VpdCompiler VietPhrase", std::to_string(vpCount));
+    check(gnCount == 9, "VpdCompiler GlobalNames", std::to_string(gnCount));
+    check(paCount == 11, "VpdCompiler PhienAm", std::to_string(paCount));
 
     vp::VietPhraseEngine engine;
     bool loaded = engine.loadLayers(vpVpd.string(), gnVpd.string(), paVpd.string());
@@ -150,10 +175,78 @@ int main() {
     std::string out4 = engine.convertText("对林动说", v2Flags);
     check(contains(out4, "Nói với Lâm Động") || contains(out4, "nói với Lâm Động"), "LuatNhan 对{0}说", out4);
 
-    // StoryNames override
-    engine.setStoryNames({{"林动", "Lâm Đổng Test"}});
+    // Anti-pollution guard: GlobalNames English/fandom entries (Energon, Talon) must NOT override VietPhrase
+    std::string outPolluted1 = engine.convertText("能量和利爪", v2Flags);
+    check(
+        (contains(outPolluted1, "Năng lượng") || contains(outPolluted1, "năng lượng")) &&
+        contains(outPolluted1, "lợi trảo") &&
+        !contains(outPolluted1, "Energon") && !contains(outPolluted1, "Talon"),
+        "Anti-pollution: 能量/利爪 prefer VietPhrase over Energon/Talon (V2)",
+        outPolluted1
+    );
+
+    // Classic FMM mode must also enforce anti-pollution guard
+    std::string outPollutedFmm = engine.convertText("能量利爪", vp::ENGINE_CLASSIC_FMM);
+    check(
+        (contains(outPollutedFmm, "Năng lượng") || contains(outPollutedFmm, "năng lượng")) &&
+        contains(outPollutedFmm, "lợi trảo") &&
+        !contains(outPollutedFmm, "Energon") && !contains(outPollutedFmm, "Talon"),
+        "Anti-pollution: 能量/利爪 prefer VietPhrase over Energon/Talon (FMM)",
+        outPollutedFmm
+    );
+
+    // Anti-pollution guard even when key is NOT in VietPhrase (PhienAm fallback beats Shirogane/Raven)
+    std::string outPollutedPa = engine.convertText("白银渡鸦", v2Flags);
+    check(
+        !contains(outPollutedPa, "Shirogane") && !contains(outPollutedPa, "Raven") &&
+        (contains(outPollutedPa, "Bạch ngân") || contains(outPollutedPa, "bạch ngân")) &&
+        contains(outPollutedPa, "độ nha"),
+        "Anti-pollution: 白银/渡鸦 block Shirogane/Raven even without VP entry",
+        outPollutedPa
+    );
+
+    // Genuine unaccented Han-Viet GlobalName (罗峰=La Phong) must still be preserved!
+    std::string outLaPhong = engine.convertText("罗峰回来", v2Flags);
+    check(contains(outLaPhong, "La Phong"), "Genuine unaccented Han-Viet GlobalName 罗峰=La Phong preserved", outLaPhong);
+
+    // Pipe-separated GlobalName picks primary Vietnamese sense without raw '|'
+    std::string outPipe = engine.convertText("火影回来", v2Flags);
+    check(contains(outPipe, "Hỏa Ảnh") && !contains(outPipe, "|") && !contains(outPipe, "Naruto"),
+          "Pipe-separated GlobalName 火影=Hỏa Ảnh|Naruto takes primary sense", outPipe);
+
+    // Markup-corrupted GlobalName ({Bạo Quân}) rejected in favor of VietPhrase
+    std::string outMarkup = engine.convertText("暴君回来", v2Flags);
+    check(!contains(outMarkup, "{") && (contains(outMarkup, "Bạo quân") || contains(outMarkup, "bạo quân")),
+          "Markup-corrupted GlobalName {Bạo Quân} rejected", outMarkup);
+
+    // StoryNames override ALWAYS wins even for polluted key or custom English name
+    engine.setStoryNames({{"林动", "Lâm Đổng Test"}, {"能量", "Năng Lượng Test"}, {"利爪", "Talon Custom"}});
     std::string out5 = engine.convertText("林动回来", v2Flags);
-    check(contains(out5, "Lâm Đổng Test"), "StoryNames override", out5);
+    check(contains(out5, "Lâm Đổng Test"), "StoryNames override 林动", out5);
+    std::string outStoryEnergy = engine.convertText("能量与利爪", v2Flags);
+    check(contains(outStoryEnergy, "Năng Lượng Test") && contains(outStoryEnergy, "Talon Custom"),
+          "StoryNames ALWAYS wins (both Vietnamese and explicit user English)", outStoryEnergy);
+
+    // Restore clean StoryNames before syntax/lockNames/aligned checks
+    engine.clearStoryNames();
+    engine.setStoryNames({{"林动", "Lâm Đổng Test"}});
+
+    // Compound 的时候 token (宗主回来的时候 -> Khi tông chủ trở về)
+    std::string outWhen = engine.convertText("宗主回来的时候", v2Flags);
+    check(contains(outWhen, "Khi tông chủ trở về"), "Compound 回来的时候 moves khi to clause start", outWhen);
+
+    // Clause-final 道 after 2+ char verb (挑衅道 -> khiêu khích nói) & unit 米 after numeral (五六米 -> năm sáu mét)
+    std::string outDao = engine.convertText("挑衅道", v2Flags);
+    check(contains(outDao, "nói") && !contains(outDao, "đạo"), "Clause-final 挑衅道 disambiguates to nói", outDao);
+    std::string outMet = engine.convertText("五六米", v2Flags);
+    check(contains(outMet, "mét") && !contains(outMet, "gạo"), "Numeral + 米 disambiguates to mét", outMet);
+
+    // Descriptive adjective 半透明 + 的 + 利爪 -> lợi trảo bán trong suốt (no broken 'của'), and 被撕裂的细微扭曲 avoids broken inversion
+    std::string outClaw = engine.convertText("半透明的利爪", v2Flags);
+    check(contains(outClaw, "lợi trảo bán trong suốt") || contains(outClaw, "Lợi trảo bán trong suốt"),
+          "半透明的利爪 inverts cleanly without của", outClaw);
+    std::string outPassive = engine.convertText("被撕裂的细微扭曲", v2Flags);
+    check(!contains(outPassive, "rất nhỏ của xé rách"), "Passive 被撕裂的细微扭曲 avoids broken inversion", outPassive);
 
     // Name locking placeholders
     auto locked = engine.lockNames("林动在青云宗");

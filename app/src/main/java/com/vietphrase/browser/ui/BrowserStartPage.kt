@@ -56,6 +56,8 @@ import com.vietphrase.browser.browser.BrowserUiState
 import com.vietphrase.browser.browser.PresetSite
 import com.vietphrase.browser.browser.SiteCategory
 import com.vietphrase.browser.browser.TabManager
+import com.vietphrase.browser.data.ReadingStats
+import com.vietphrase.browser.data.ReadingStatsStore
 import com.vietphrase.browser.data.StoryProfile
 import com.vietphrase.browser.ui.theme.VpColors
 import com.vietphrase.browser.ui.theme.VpIcons
@@ -67,6 +69,8 @@ internal fun BrowserStartPage(
     onUrlInputChange: (String) -> Unit,
     onSubmitUrl: (String) -> Unit,
     onContinueStory: (StoryProfile) -> Unit,
+    onDeleteProfile: (StoryProfile) -> Unit = {},
+    readingStats: ReadingStats? = null,
     onOpenDemo: () -> Unit
 ) {
     Column(
@@ -176,15 +180,47 @@ internal fun BrowserStartPage(
             }
         }
 
+        readingStats?.let { stats ->
+            if (stats.storyCount > 0 || stats.minutesTotal > 0 || stats.offlineChapterCount > 0) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(VpColors.Surface)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Thống kê đọc",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = VpColors.OnSurface
+                    )
+                    Text(
+                        text = "Hôm nay ${ReadingStatsStore.formatMinutes(stats.minutesToday)} · " +
+                            "Tổng ${ReadingStatsStore.formatMinutes(stats.minutesTotal)}",
+                        fontSize = 12.sp,
+                        color = VpColors.OnSurfaceVariant
+                    )
+                    Text(
+                        text = "${stats.storyCount} truyện · ${stats.savedNameCount} Name đã lưu · " +
+                            "${stats.offlineChapterCount} chương offline",
+                        fontSize = 12.sp,
+                        color = VpColors.OnSurfaceVariant
+                    )
+                }
+            }
+        }
+
         if (storyProfiles.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Đọc tiếp",
+                    text = "Tủ truyện · Đọc tiếp",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = VpColors.OnSurfaceVariant
                 )
-                storyProfiles.take(3).forEach { profile ->
+                storyProfiles.take(6).forEach { profile ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -195,9 +231,9 @@ internal fun BrowserStartPage(
                                 contentDescription = "Đọc tiếp ${profile.title}"
                             }
                             .clickable { onContinueStory(profile) }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Column(
                             modifier = Modifier.weight(1f),
@@ -219,12 +255,17 @@ internal fun BrowserStartPage(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Icon(
-                            imageVector = VpIcons.ChevronRight,
-                            contentDescription = null,
-                            tint = VpColors.OnSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        IconButton(
+                            onClick = { onDeleteProfile(profile) },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = VpIcons.Trash,
+                                contentDescription = "Xóa ${profile.title} khỏi tủ",
+                                tint = VpColors.OnSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }

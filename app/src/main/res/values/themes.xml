@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="Theme.VietPhraseBrowser" parent="android:Theme.DeviceDefault.DayNight">
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="Theme.VietPhraseBrowser" parent="android:Theme.DeviceDefault.Light.NoActionBar">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionBar">false</item>
+        <item name="android:windowBackground">#FF121617</item>
+        <item name="android:forceDarkAllowed" tools:targetApi="q">false</item>
     </style>
 </resources>

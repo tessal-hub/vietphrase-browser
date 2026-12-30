@@ -3,6 +3,7 @@ package com.vietphrase.browser.browser
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Message
@@ -201,7 +202,9 @@ class WebViewConvertBridge(
                         canGoForward = view?.canGoForward() ?: false,
                         totalTranslatedNodes = 0,
                         lastBatchNodes = 0,
-                        blockedAdsCount = 0
+                        blockedAdsCount = 0,
+                        chapterPrevUrl = "",
+                        chapterNextUrl = ""
                     )
                 }
                 onPageNavigated(safeUrl, "")
@@ -226,6 +229,7 @@ class WebViewConvertBridge(
                 }
                 injectSiteRuleAndCosmeticCss(wv, safeUrl)
                 wv.evaluateJavascript("if(window.__vpControl) window.__vpControl.rescanNow();", null)
+                refreshChapterNav(wv, safeUrl)
                 onPageNavigated(safeUrl, wv.title ?: "")
                 Log.i(TAG, "PAGE_FINISHED url=$safeUrl")
             }
@@ -360,6 +364,45 @@ class WebViewConvertBridge(
         )
     }
 
+    fun loadUrl(webView: WebView, url: String) {
+        if (url.isBlank()) return
+        onStateUpdate {
+            it.copy(
+                currentUrl = url,
+                urlInput = url,
+                chapterPrevUrl = "",
+                chapterNextUrl = ""
+            )
+        }
+        webView.loadUrl(url)
+    }
+
+    private fun refreshChapterNav(webView: WebView, expectedUrl: String) {
+        webView.evaluateJavascript(
+            "window.__vpControl && window.__vpControl.getChapterNav ? JSON.stringify(window.__vpControl.getChapterNav()) : ''"
+        ) { raw ->
+            if (webView.url != null && expectedUrl.isNotBlank() && webView.url != expectedUrl) {
+                return@evaluateJavascript
+            }
+            val parsed = try {
+                val trimmed = raw?.trim() ?: ""
+                when {
+                    trimmed.startsWith("{") -> JSONObject(trimmed)
+                    trimmed.startsWith("\"") -> {
+                        val unwrapped = JSONObject("{\"v\":$trimmed}").getString("v")
+                        if (unwrapped.startsWith("{")) JSONObject(unwrapped) else null
+                    }
+                    else -> null
+                }
+            } catch (_: Throwable) {
+                null
+            }
+            val prev = parsed?.optString("prevUrl", "")?.trim() ?: ""
+            val next = parsed?.optString("nextUrl", "")?.trim() ?: ""
+            onStateUpdate { it.copy(chapterPrevUrl = prev, chapterNextUrl = next) }
+        }
+    }
+
     fun requestExtractArticle(webView: WebView, onResult: (String) -> Unit) {
         webView.evaluateJavascript(
             "window.__vpControl ? JSON.stringify(window.__vpControl.extractArticle()) : ''",
@@ -376,11 +419,28 @@ class WebViewConvertBridge(
     fun applyWebViewDarkSetting(webView: WebView, theme: ReadingTheme) {
         val settings = webView.settings
         val isDark = theme == ReadingTheme.DARK
+        webView.setBackgroundColor(
+            when (theme) {
+                ReadingTheme.DARK -> 0xFF121417.toInt()
+                ReadingTheme.SEPIA -> 0xFFF4ECD8.toInt()
+                ReadingTheme.OFF -> Color.WHITE
+            }
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // Prevent Android OEM HWUI Force Dark from inverting light-mode pages into light text on light bg
+            webView.isForceDarkAllowed = false
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)
         ) {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, isDark)
         } else if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)) {
+                WebSettingsCompat.setForceDarkStrategy(
+                    settings,
+                    WebSettingsCompat.DARK_STRATEGY_WEB_THEME_DARKENING_ONLY
+                )
+            }
             WebSettingsCompat.setForceDark(
                 settings,
                 if (isDark) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF

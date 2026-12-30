@@ -2,6 +2,7 @@ package com.vietphrase.browser.data
 
 import android.content.Context
 import android.util.Base64
+import com.vietphrase.browser.engine.SecretStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -30,7 +31,7 @@ object WebDavSyncManager {
         return WebDavConfig(
             serverUrl = p.getString(KEY_URL, "") ?: "",
             username = p.getString(KEY_USER, "") ?: "",
-            password = p.getString(KEY_PASS, "") ?: "",
+            password = SecretStore.decrypt(context, p.getString(KEY_PASS, "") ?: ""),
             remoteFile = (p.getString(KEY_FILE, "vietphrase_sync.json") ?: "vietphrase_sync.json").ifBlank { "vietphrase_sync.json" }
         )
     }
@@ -39,7 +40,7 @@ object WebDavSyncManager {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putString(KEY_URL, cfg.serverUrl.trim())
             .putString(KEY_USER, cfg.username.trim())
-            .putString(KEY_PASS, cfg.password)
+            .putString(KEY_PASS, SecretStore.encrypt(context, cfg.password))
             .putString(KEY_FILE, cfg.remoteFile.trim().ifBlank { "vietphrase_sync.json" })
             .apply()
     }

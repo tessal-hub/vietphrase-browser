@@ -111,7 +111,9 @@ bool isDeVerbBlocker(const ConvertToken& tok) {
         "拥有", "散发", "出现", "看到", "看见", "听到", "感到", "感觉",
         "认为", "相信", "面对", "看向", "望向", "指向", "走向", "冲向",
         "飞向", "来到", "进入", "离开", "走出", "走入", "低头", "抬头",
-        "望着", "瞧着", "盯着", "低头看着", "抬头看着", "听到", "见到"
+        "望着", "瞧着", "盯着", "低头看着", "抬头看着", "听到", "见到",
+        "过头", "撕裂", "挑衅", "产生", "凝聚", "释放", "使用", "施展",
+        "形成", "爆发", "袭来", "炸开", "合拢", "消散"
     };
     for (const char* b : kBlockers) {
         if (tok.zhText == b) return true;
@@ -146,7 +148,10 @@ bool isDescriptiveAdjective(const ConvertToken& tok) {
         "绝世", "无上", "至高", "顶级", "巅峰", "寻常", "纯粹", "纯正",
         "残缺", "奇异", "骇人", "弱小", "炙热", "光明", "渺小", "年迈",
         "轻盈", "关键", "安全", "复杂", "容易", "古代", "现代", "上古",
-        "远古", "太古", "荒古"
+        "远古", "太古", "荒古",
+        "半透明", "透明", "十足", "细微", "浑厚", "凌厉", "隐约", "凝实",
+        "无形", "沉稳", "锐利", "刺骨", "炽烈", "惊骇", "淡然", "平淡",
+        "冰寒", "阴森", "凄厉", "狂乱"
     };
     for (const char* a : kAdjs) {
         if (tok.zhText == a) return true;
@@ -330,6 +335,7 @@ void rewriteClause(std::vector<ConvertToken>& tokens, size_t start, size_t end) 
     }
 
     // 2. [X (1..12 tokens)] + 的时候 / 之时 -> khi [X]
+    //    Also handles compound VP tokens ending in 的时候/之时 (e.g. 回来的时候="khi trở về")
     {
         for (size_t i = start + 1; i < end; ++i) {
             size_t wLen = 0;
@@ -353,6 +359,27 @@ void rewriteClause(std::vector<ConvertToken>& tokens, size_t start, size_t end) 
                 // Adjust end because we erased wLen and inserted 1
                 end = end - wLen + 1;
                 break;
+            }
+            if ((i - start) <= 10 &&
+                (endsWithUtf8(tokens[i].zhText, "\xE7\x9A\x84\xE6\x97\xB6\xE5\x80\x99") ||
+                 endsWithUtf8(tokens[i].zhText, "\xE4\xB9\x8B\xE6\x97\xB6"))) {
+                std::string stripped;
+                if (startsWithUtf8(tokens[i].viText, "khi ")) {
+                    stripped = tokens[i].viText.substr(4);
+                } else if (startsWithUtf8(tokens[i].viText, "l\xC3\xBA""c ")) { // "lúc "
+                    stripped = tokens[i].viText.substr(5);
+                }
+                if (!stripped.empty()) {
+                    ConvertToken khiTok = tokens[i];
+                    khiTok.viText = "khi";
+                    khiTok.suppressed = false;
+                    khiTok.prefixConnector.clear();
+                    khiTok.suffixConnector.clear();
+                    tokens[i].viText = std::move(stripped);
+                    tokens.insert(tokens.begin() + static_cast<ptrdiff_t>(start), std::move(khiTok));
+                    end += 1;
+                    break;
+                }
             }
         }
     }
@@ -463,8 +490,18 @@ void rewriteClause(std::vector<ConvertToken>& tokens, size_t start, size_t end) 
                              ((tokens[modStart].posFlags & POS_PRONOUN) ||
                               tokens[modStart].layer == LAYER_STORY_NAME ||
                               tokens[modStart].layer == LAYER_GLOBAL_NAME));
+        bool modHasTightPrefix = false;
+        if (modStart > start) {
+            const std::string& prevZ = tokens[modStart - 1].zhText;
+            modHasTightPrefix = (prevZ == "被" || prevZ == "半" || prevZ == "把" || prevZ == "将" ||
+                                 prevZ == "很" || prevZ == "太" || prevZ == "最" || prevZ == "更" ||
+                                 prevZ == "非常" || prevZ == "十分" || prevZ == "极为" || prevZ == "极其" ||
+                                 prevZ == "有点" || prevZ == "有些" || prevZ == "颇为");
+        }
         bool nounOfNoun = (modLen == 1 && tokens[modStart].isCjk &&
+                           !modHasTightPrefix &&
                            !isDeVerbBlocker(tokens[modStart]) &&
+                           !isDescriptiveAdjective(tokens[headStart]) &&
                            countUtf8Codepoints(tokens[modStart].zhText) >= 2 &&
                            countUtf8Codepoints(tokens[headStart].zhText) >= 2);
 
@@ -616,19 +653,43 @@ void applyDisambiguation(std::vector<ConvertToken>& tokens) {
         if (tok.suppressed || !tok.isCjk) continue;
 
         // 道: speech verb vs Dao/road
+        // Note: LuatNhan splits clauses on '：', stripping the trailing colon from the clause;
+        // a clause-final 道 after a 2+ char CJK verb/action (e.g. 挑衅道, 扬手道) is also speech.
         if (tok.zhText == "\xE9\x81\x93") {
             bool prevActor = false;
+            bool clauseFinalAfterVerb = false;
             if (i > 0) {
                 const ConvertToken& prev = tokens[i - 1];
                 prevActor = (prev.posFlags & POS_PRONOUN) ||
                             (prev.posFlags & POS_VERB_SAY) ||
                             prev.layer == LAYER_STORY_NAME ||
                             prev.layer == LAYER_GLOBAL_NAME;
+                if (i + 1 == tokens.size() && prev.isCjk && !prev.isPunct &&
+                    countUtf8Codepoints(prev.zhText) >= 2 &&
+                    !endsWithUtf8(prev.zhText, "之")) {
+                    clauseFinalAfterVerb = true;
+                }
             }
-            if (isSpeechPunctNext(tokens, i) || prevActor) {
+            if (isSpeechPunctNext(tokens, i) || prevActor || clauseFinalAfterVerb) {
                 tok.viText = pickSenseContaining(tok, "nói", "nói");
             }
             continue;
+        }
+
+        // 米 after a Chinese/Arabic numeral (e.g. 五六米, 十米, 10米) -> "mét" (never "gạo")
+        if (tok.zhText == "\xE7\xB1\xB3" && i > 0 && !tokens[i - 1].suppressed) {
+            const std::string& prevZ = tokens[i - 1].zhText;
+            if (!prevZ.empty()) {
+                CodepointIndex pidx = indexUtf8(prevZ);
+                if (!pidx.codepoints.empty()) {
+                    uint32_t lastCp = pidx.codepoints.back();
+                    if (isAsciiDigit(lastCp) || isCjkDigitOrUnit(lastCp) ||
+                        lastCp == 0x534A || lastCp == 0x51E0 || lastCp == 0x6570) { // 半 几 数
+                        tok.viText = "mét";
+                        continue;
+                    }
+                }
+            }
         }
 
         // 发: hair vs emit/send (and swap color + 发 -> tóc + color)

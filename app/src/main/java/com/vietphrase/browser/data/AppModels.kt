@@ -54,3 +54,14 @@ data class BackupImportResult(
     val overrides: Int,
     val bookmarks: Int
 )
+
+data class ReadingStats(
+    val storyCount: Int = 0,
+    val savedNameCount: Int = 0,
+    val bookmarkCount: Int = 0,
+    val offlineChapterCount: Int = 0,
+    val offlineBytes: Long = 0L,
+    val minutesToday: Int = 0,
+    val minutesTotal: Int = 0,
+    val polishCacheCount: Int = 0
+)

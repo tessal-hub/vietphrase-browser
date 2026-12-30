@@ -5,13 +5,17 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -31,8 +35,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.vietphrase.browser.browser.OfflineChapter
 import com.vietphrase.browser.data.StoryProfile
 import com.vietphrase.browser.data.WebDavConfig
+import com.vietphrase.browser.ui.theme.VpIcons
 
 @Composable
 internal fun LibraryStoriesTab(
@@ -45,6 +51,7 @@ internal fun LibraryStoriesTab(
     webDavConfig: WebDavConfig = WebDavConfig(),
     webDavStatus: String = "",
     onContinueStory: (StoryProfile) -> Unit,
+    onDeleteProfile: (StoryProfile) -> Unit = {},
     onExportBackupJson: () -> Unit,
     onImportBackupJson: () -> Unit,
     onSaveWebDavConfig: (WebDavConfig) -> Unit = {},
@@ -53,7 +60,12 @@ internal fun LibraryStoriesTab(
     onStartBatchDownload: (maxChapters: Int) -> Unit = {},
     onCancelBatchDownload: () -> Unit = {},
     onExportEpub: () -> Unit = {},
-    onExportTxt: () -> Unit = {}
+    onExportTxt: () -> Unit = {},
+    offlineChapters: List<OfflineChapter> = emptyList(),
+    offlineBytes: Long = 0L,
+    onOpenOfflineChapter: (OfflineChapter) -> Unit = {},
+    onDeleteOfflineChapter: (OfflineChapter) -> Unit = {},
+    onClearOfflineChapters: () -> Unit = {}
 ) {
     var showWebDav by remember { mutableStateOf(false) }
     var davUrl by remember(webDavConfig.serverUrl) { mutableStateOf(webDavConfig.serverUrl) }
@@ -227,6 +239,77 @@ internal fun LibraryStoriesTab(
             }
         }
 
+        if (offlineChapters.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Chương offline (${offlineChapters.size} · ${formatOfflineSize(offlineBytes)})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onClearOfflineChapters) {
+                        Text("Xóa hết", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(offlineChapters, key = { it.url.ifBlank { it.index.toString() } }) { ch ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = ch.titleVi.ifBlank { ch.titleOrig },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = ch.titleOrig,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Button(onClick = { onOpenOfflineChapter(ch) }) {
+                                Text("Đọc", fontSize = 12.sp)
+                            }
+                            IconButton(
+                                onClick = { onDeleteOfflineChapter(ch) },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = VpIcons.Trash,
+                                    contentDescription = "Xóa chương offline",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         HorizontalDivider()
 
         if (allProfiles.isEmpty()) {
@@ -283,8 +366,25 @@ internal fun LibraryStoriesTab(
                     Button(onClick = { onContinueStory(p) }) {
                         Text("Đọc tiếp", fontSize = 12.sp)
                     }
+                    IconButton(
+                        onClick = { onDeleteProfile(p) },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = VpIcons.Trash,
+                            contentDescription = "Xóa ${p.title} khỏi tủ",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+private fun formatOfflineSize(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    val kb = bytes / 1024.0
+    return if (kb < 1024) "%.1f KB".format(kb) else "%.1f MB".format(kb / 1024.0)
 }

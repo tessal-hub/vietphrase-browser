@@ -348,4 +348,59 @@ object VpIcons {
             }
         }.build()
     }
+
+    val Tune: ImageVector by lazy {
+        ImageVector.Builder("Tune", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = strokeBrush,
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(4f, 7f)
+                lineTo(20f, 7f)
+                moveTo(4f, 12f)
+                lineTo(20f, 12f)
+                moveTo(4f, 17f)
+                lineTo(20f, 17f)
+            }
+            path(fill = strokeBrush) {
+                moveTo(9f, 5f)
+                arcTo(2f, 2f, 0f, true, true, 9f, 9f)
+                arcTo(2f, 2f, 0f, true, true, 9f, 5f)
+                moveTo(15f, 10f)
+                arcTo(2f, 2f, 0f, true, true, 15f, 14f)
+                arcTo(2f, 2f, 0f, true, true, 15f, 10f)
+                moveTo(10f, 15f)
+                arcTo(2f, 2f, 0f, true, true, 10f, 19f)
+                arcTo(2f, 2f, 0f, true, true, 10f, 15f)
+            }
+        }.build()
+    }
+
+    val Trash: ImageVector by lazy {
+        ImageVector.Builder("Trash", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = strokeBrush,
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(4.5f, 6.5f)
+                lineTo(19.5f, 6.5f)
+                moveTo(9.5f, 4f)
+                lineTo(14.5f, 4f)
+                moveTo(6.5f, 6.5f)
+                lineTo(7.4f, 19f)
+                arcTo(1.5f, 1.5f, 0f, false, false, 8.9f, 20.5f)
+                lineTo(15.1f, 20.5f)
+                arcTo(1.5f, 1.5f, 0f, false, false, 16.6f, 19f)
+                lineTo(17.5f, 6.5f)
+                moveTo(10f, 10.5f)
+                lineTo(10f, 16.5f)
+                moveTo(14f, 10.5f)
+                lineTo(14f, 16.5f)
+            }
+        }.build()
+    }
 }

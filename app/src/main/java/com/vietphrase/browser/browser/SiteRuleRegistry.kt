@@ -3,9 +3,14 @@ package com.vietphrase.browser.browser
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import com.vietphrase.browser.engine.UpdateManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
 data class SiteRule(
     val name: String,
@@ -15,6 +20,7 @@ data class SiteRule(
     val removeSelectors: List<String> = emptyList(),
     val prevSelector: String = "",
     val nextSelector: String = "",
+    val tocSelector: String = "",
     val extraCss: String = ""
 ) {
     fun toJsonObject(): JSONObject = JSONObject().apply {
@@ -25,6 +31,7 @@ data class SiteRule(
         put("removeSelectors", JSONArray(removeSelectors))
         put("prevSelector", prevSelector)
         put("nextSelector", nextSelector)
+        put("tocSelector", tocSelector)
         put("extraCss", extraCss)
     }
 }
@@ -32,6 +39,7 @@ data class SiteRule(
 class SiteRuleRegistry(context: Context) {
     private val appContext = context.applicationContext
     private val customFile = File(appContext.filesDir, "site_rules_custom.json")
+    private val remoteFile = File(appContext.filesDir, "site_rules_remote.json")
 
     @Volatile
     private var rules: List<SiteRule> = emptyList()
@@ -52,6 +60,17 @@ class SiteRuleRegistry(context: Context) {
             }
         }.onFailure {
             Log.e(TAG, "Failed to load built-in site_rules.json: ${it.message}")
+        }
+        // Precedence: built-in < remote (OTA) < user-imported custom.
+        if (remoteFile.exists() && remoteFile.length() > 2) {
+            runCatching {
+                val remote = remoteFile.readText(Charsets.UTF_8)
+                for (r in parseRulesJson(remote)) {
+                    merged[r.name.lowercase()] = r
+                }
+            }.onFailure {
+                Log.w(TAG, "Ignoring invalid site_rules_remote.json: ${it.message}")
+            }
         }
         if (customFile.exists() && customFile.length() > 2) {
             runCatching {
@@ -88,6 +107,19 @@ class SiteRuleRegistry(context: Context) {
         reload()
     }
 
+    fun importRemoteRules(jsonText: String): Int {
+        val parsed = parseRulesJson(jsonText)
+        if (parsed.isEmpty()) return 0
+        remoteFile.writeText(jsonText, Charsets.UTF_8)
+        reload()
+        return parsed.size
+    }
+
+    fun resetRemoteRules() {
+        if (remoteFile.exists()) remoteFile.delete()
+        reload()
+    }
+
     companion object {
         private const val TAG = "VP2SiteRules"
 
@@ -121,6 +153,7 @@ class SiteRuleRegistry(context: Context) {
                         removeSelectors = remList,
                         prevSelector = obj.optString("prevSelector", ""),
                         nextSelector = obj.optString("nextSelector", ""),
+                        tocSelector = obj.optString("tocSelector", ""),
                         extraCss = obj.optString("extraCss", "")
                     )
                 )
@@ -140,6 +173,71 @@ class SiteRuleRegistry(context: Context) {
                 }
             }
             return null
+        }
+    }
+}
+
+/**
+ * Downloads versioned site rules from a dedicated GitHub Release
+ * (tag [REMOTE_RULES_VERSION], assets site_rules.json + site_rules.sha256)
+ * so extraction fixes ship without a new APK. Bump both constants when
+ * publishing a new rules-only release.
+ */
+object SiteRulesUpdater {
+    const val REMOTE_RULES_VERSION = "site-rules-v1"
+    private const val RULES_URL =
+        "https://github.com/tessal-hub/vietphrase-browser/releases/download/$REMOTE_RULES_VERSION/site_rules.json"
+    private const val SHA_URL =
+        "https://github.com/tessal-hub/vietphrase-browser/releases/download/$REMOTE_RULES_VERSION/site_rules.sha256"
+    private const val PREFS = "vp_site_rules_prefs"
+    private const val KEY_VERSION = "remote_version"
+
+    fun remoteVersion(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_VERSION, "") ?: ""
+
+    /** Returns true when new rules were downloaded and applied. */
+    suspend fun updateIfNeeded(
+        context: Context,
+        registry: SiteRuleRegistry,
+        force: Boolean = false
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!force && remoteVersion(context) == REMOTE_RULES_VERSION) {
+                return@runCatching false
+            }
+            val rulesBytes = httpGetBytes(RULES_URL)
+            val expectedSha = httpGetBytes(SHA_URL)
+                .toString(Charsets.UTF_8)
+                .trim().split(Regex("\\s+")).firstOrNull()?.lowercase()
+                ?: error("Thiếu file site_rules.sha256")
+            require(expectedSha.matches(Regex("[0-9a-f]{64}"))) { "SHA-256 không hợp lệ" }
+            val actualSha = UpdateManager.sha256Hex(rulesBytes)
+            require(actualSha.equals(expectedSha, ignoreCase = true)) {
+                "Sai SHA-256 của site_rules.json, hủy cập nhật"
+            }
+            val jsonText = rulesBytes.toString(Charsets.UTF_8)
+            val count = registry.importRemoteRules(jsonText)
+            require(count > 0) { "site_rules.json không hợp lệ" }
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY_VERSION, REMOTE_RULES_VERSION).apply()
+            true
+        }
+    }
+
+    private fun httpGetBytes(url: String): ByteArray {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 15_000
+            readTimeout = 20_000
+            setRequestProperty("User-Agent", "VietPhraseBrowser-SiteRules")
+        }
+        try {
+            val code = conn.responseCode
+            require(code in 200..299) { "HTTP $code" }
+            return conn.inputStream.use { it.readBytes() }
+        } finally {
+            conn.disconnect()
         }
     }
 }

@@ -25,12 +25,15 @@ import com.vietphrase.browser.data.GlobalOverrideEntry
 import com.vietphrase.browser.data.HistoryItem
 import com.vietphrase.browser.data.StoryNameEntry
 import com.vietphrase.browser.data.StoryProfile
+import com.vietphrase.browser.browser.OfflineChapter
 import com.vietphrase.browser.data.WebDavConfig
 import com.vietphrase.browser.engine.AiPolishConfig
 import com.vietphrase.browser.engine.DictLayerType
 import com.vietphrase.browser.engine.EngineStats
 import com.vietphrase.browser.engine.LocalModelSpec
 import com.vietphrase.browser.engine.NerCandidate
+import com.vietphrase.browser.engine.ReverseHit
+import com.vietphrase.browser.engine.UpdateInfo
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,8 +69,25 @@ fun LibrarySheet(
     batchStatusText: String = "",
     batchProgress: Float = 0f,
     savedBatchChapterCount: Int = 0,
+    appVersionName: String = "",
+    updateChecking: Boolean = false,
+    updateStatus: String = "",
+    updateInfo: UpdateInfo? = null,
+    onCheckUpdate: () -> Unit = {},
+    onOpenUpdate: () -> Unit = {},
+    offlineChapters: List<OfflineChapter> = emptyList(),
+    offlineBytes: Long = 0L,
+    onOpenOfflineChapter: (OfflineChapter) -> Unit = {},
+    onDeleteOfflineChapter: (OfflineChapter) -> Unit = {},
+    onClearOfflineChapters: () -> Unit = {},
+    fullPackDownloading: Boolean = false,
+    onCancelFullPack: () -> Unit = {},
+    onUpdateSiteRulesOnline: () -> Unit = {},
+    siteRulesUpdating: Boolean = false,
+    onReverseSearch: suspend (String) -> List<ReverseHit> = { emptyList() },
     onDismiss: () -> Unit,
     onContinueStory: (StoryProfile) -> Unit,
+    onDeleteProfile: (StoryProfile) -> Unit = {},
     onExportBackupJson: () -> Unit,
     onImportBackupJson: () -> Unit,
     onSaveWebDavConfig: (WebDavConfig) -> Unit = {},
@@ -159,6 +179,7 @@ fun LibrarySheet(
                         onContinueStory(p)
                         onDismiss()
                     },
+                    onDeleteProfile = onDeleteProfile,
                     onExportBackupJson = onExportBackupJson,
                     onImportBackupJson = onImportBackupJson,
                     onSaveWebDavConfig = onSaveWebDavConfig,
@@ -167,7 +188,12 @@ fun LibrarySheet(
                     onStartBatchDownload = onStartBatchDownload,
                     onCancelBatchDownload = onCancelBatchDownload,
                     onExportEpub = onExportEpub,
-                    onExportTxt = onExportTxt
+                    onExportTxt = onExportTxt,
+                    offlineChapters = offlineChapters,
+                    offlineBytes = offlineBytes,
+                    onOpenOfflineChapter = onOpenOfflineChapter,
+                    onDeleteOfflineChapter = onDeleteOfflineChapter,
+                    onClearOfflineChapters = onClearOfflineChapters
                 )
                 1 -> LibraryNamesTab(
                     activeProfile = activeProfile,
@@ -182,7 +208,8 @@ fun LibrarySheet(
                     onAddGlobalOverride = onAddGlobalOverride,
                     onDeleteGlobalOverride = onDeleteGlobalOverride,
                     onImportStoryNamesTxt = onImportStoryNamesTxt,
-                    onExportStoryNamesTxt = onExportStoryNamesTxt
+                    onExportStoryNamesTxt = onExportStoryNamesTxt,
+                    onReverseSearch = onReverseSearch
                 )
                 2 -> LibraryDictionaryTab(
                     stats = engineStats,
@@ -217,7 +244,17 @@ fun LibrarySheet(
                     onSaveTtsRule = onSaveTtsRule,
                     onDeleteTtsRule = onDeleteTtsRule,
                     onImportSiteRulesJson = onImportSiteRulesJson,
-                    onOpenLab = onOpenLab
+                    onOpenLab = onOpenLab,
+                    appVersionName = appVersionName,
+                    updateChecking = updateChecking,
+                    updateStatus = updateStatus,
+                    updateInfo = updateInfo,
+                    onCheckUpdate = onCheckUpdate,
+                    onOpenUpdate = onOpenUpdate,
+                    fullPackDownloading = fullPackDownloading,
+                    onCancelFullPack = onCancelFullPack,
+                    onUpdateSiteRulesOnline = onUpdateSiteRulesOnline,
+                    siteRulesUpdating = siteRulesUpdating
                 )
                 3 -> LibrarySavedTab(
                     bookmarks = bookmarks,

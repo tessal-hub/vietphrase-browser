@@ -1,0 +1,78 @@
+name: Release APK (signed)
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build signed Lite + Full APKs & publish GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up Android SDK packages (NDK & CMake)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-36" \
+            "build-tools;35.0.0" \
+            "ndk;28.2.13676358" \
+            "cmake;3.31.6"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.3'
+      - name: Decode release keystore from secrets (falls back to debug signing if unset)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/vietphrase-release.keystore"
+            {
+              echo "VP_KEYSTORE_PATH=$GITHUB_WORKSPACE/vietphrase-release.keystore"
+              echo "VP_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "VP_KEY_ALIAS=${KEY_ALIAS:-vietphrase}"
+              echo "VP_KEY_PASSWORD=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            } >> "$GITHUB_ENV"
+            echo "Release keystore configured."
+          else
+            echo "::warning::KEYSTORE_BASE64 secret not set — falling back to debug signing. OTA installs will fail to update if the debug key differs."
+          fi
+      - name: Fetch full dictionary pack for full flavor
+        run: |
+          mkdir -p app/src/full/assets/dict
+          curl -fsSL -o app/src/full/assets/dict/full_pack.zip \
+            https://github.com/tessal-hub/vietphrase-browser/releases/download/dict-pack-v5/full_pack.zip
+      - name: Test & build signed release APKs
+        run: gradle testLiteDebugUnitTest assembleLiteRelease assembleFullRelease --no-daemon
+      - name: Rename assets & checksum
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          mkdir -p dist
+          cp app/build/outputs/apk/lite/release/app-lite-release.apk "dist/VietPhrase-Browser-${TAG}-arm64-v8a.apk"
+          cp app/build/outputs/apk/full/release/app-full-release.apk "dist/VietPhrase-Browser-${TAG}-full-arm64-v8a.apk"
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.apk dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" dist/*.apk dist/SHA256SUMS.txt \
+              --title "VietPhrase Browser ${TAG}" \
+              --generate-notes
+          fi

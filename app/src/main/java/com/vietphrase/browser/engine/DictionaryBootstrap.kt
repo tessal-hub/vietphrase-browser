@@ -5,8 +5,10 @@ import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
 
 data class BootstrapReport(
@@ -20,13 +22,19 @@ data class BootstrapReport(
 )
 
 object DictionaryBootstrap {
-    private const val DICT_VERSION = "v5_vp22_full_polish_2"
-    private const val SAMPLE_VERSION = "v5_vp22_lite_sample"
+    private const val DICT_VERSION = "v6_vp22_clean_names_2"
+    private const val SAMPLE_VERSION = "v6_vp22_lite_sample_2"
     const val PREFS_NAME = "vp_dict_prefs"
     const val KEY_VERSION = "sample_version"
     const val KEY_SOURCE_LABEL = "source_label"
     const val FULL_PACK_DOWNLOAD_URL =
         "https://github.com/tessal-hub/vietphrase-browser/releases/download/dict-pack-v5/full_pack.zip"
+    // SHA-256 of the dict-pack-v5/full_pack.zip release asset (GitHub API digest).
+    const val FULL_PACK_SHA256 =
+        "100a58b6303bd3bc6199ee8b1afc2af665dfd3fec99ab1b664deab32a72c5d36"
+    const val NAMES_SOURCE_FILE = "names_source.txt"
+
+    fun namesSourceFile(context: Context): File = File(dictsDir(context), NAMES_SOURCE_FILE)
     private const val FULL_PACK_ASSET = "dict/full_pack.zip"
     private const val T2S_ASSET = "dict/ts_characters.txt"
     private const val SAMPLE_VP_ASSET = "dict/sample_vietphrase.txt"
@@ -68,8 +76,17 @@ object DictionaryBootstrap {
         val t2sTxt = File(dictDir, "ts_characters.txt")
 
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val hasBundledFull = runCatching {
+            context.assets.open(FULL_PACK_ASSET).use { true }
+        }.getOrDefault(false)
+        val savedVersion = prefs.getString(KEY_VERSION, null)
+        val versionOutdated = if (hasBundledFull) {
+            savedVersion != DICT_VERSION
+        } else {
+            !isFullPackInstalled(context) && savedVersion != SAMPLE_VERSION
+        }
         val allCompiledExist = vpVpd.exists() && gnVpd.exists() && paVpd.exists() && lnTxt.exists() && t2sTxt.exists()
-        val needCompile = forceRecompile || !allCompiledExist
+        val needCompile = forceRecompile || !allCompiledExist || versionOutdated
 
         var compileMs = 0L
         if (needCompile) {
@@ -81,10 +98,6 @@ object DictionaryBootstrap {
             try {
                 onProgress("Đang copy bảng Phồn → Giản (OpenCC)...", 0.10f)
                 copyAsset(context, T2S_ASSET, t2sTxt)
-
-                val hasBundledFull = runCatching {
-                    context.assets.open(FULL_PACK_ASSET).use { true }
-                }.getOrDefault(false)
 
                 val vpSrc: File
                 val gnSrc: File
@@ -119,6 +132,8 @@ object DictionaryBootstrap {
                 onProgress("Đang biên dịch Phiên Âm → .vpd...", 0.84f)
                 val cPa = engine.nativeCompileTxtToVpd(paSrc.absolutePath, paVpd.absolutePath, false)
                 lnSrc.copyTo(lnTxt, overwrite = true)
+                // Retained source for reverse (Vi->Zh) lookup; see ReverseDictionary.
+                runCatching { gnSrc.copyTo(File(dictDir, NAMES_SOURCE_FILE), overwrite = true) }
 
                 compileMs = SystemClock.elapsedRealtime() - t0
                 if (cVp < 0 || cGn < 0 || cPa < 0) {
@@ -159,6 +174,7 @@ object DictionaryBootstrap {
         context: Context,
         engine: NativeVietPhraseEngine,
         url: String = FULL_PACK_DOWNLOAD_URL,
+        cancelFlag: AtomicBoolean = AtomicBoolean(false),
         onProgress: (message: String, progress: Float) -> Unit = { _, _ -> }
     ): BootstrapReport = withContext(Dispatchers.IO) {
         val dictDir = dictsDir(context)
@@ -169,18 +185,30 @@ object DictionaryBootstrap {
         val t2sTxt = File(dictDir, "ts_characters.txt")
 
         val t0 = SystemClock.elapsedRealtime()
-        val stageDir = File(context.cacheDir, "full_pack_dl").apply {
-            deleteRecursively()
-            mkdirs()
-        }
+        // Keep the .part file across attempts so an interrupted download resumes.
+        val stageDir = File(context.cacheDir, "full_pack_dl").apply { mkdirs() }
         val zipFile = File(stageDir, "full_pack.zip")
+        val partFile = File(stageDir, "full_pack.zip.part")
+        var installSucceeded = false
         try {
+            if (cancelFlag.get()) error("Đã hủy tải bộ từ điển FULL")
             onProgress("Đang kết nối GitHub Releases...", 0.04f)
-            downloadWithRedirects(url, zipFile) { bytesRead, total ->
+            downloadWithRedirects(url, partFile, cancelFlag) { bytesRead, total ->
                 val pct = if (total > 0) (bytesRead.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0.25f
                 val mb = "%.1f".format(bytesRead / (1024.0 * 1024.0))
                 val totalMb = if (total > 0) "/${"%.1f".format(total / (1024.0 * 1024.0))} MB" else " MB"
                 onProgress("Đang tải từ điển FULL ($mb$totalMb)...", 0.05f + pct * 0.45f)
+            }
+            if (url == FULL_PACK_DOWNLOAD_URL &&
+                !UpdateManager.sha256Hex(partFile).equals(FULL_PACK_SHA256, ignoreCase = true)
+            ) {
+                partFile.delete()
+                error("Sai mã SHA-256 của gói từ điển, file tải về bị hỏng")
+            }
+            if (zipFile.exists()) zipFile.delete()
+            if (!partFile.renameTo(zipFile)) {
+                partFile.copyTo(zipFile, overwrite = true)
+                partFile.delete()
             }
 
             onProgress("Đang giải nén bộ từ điển FULL...", 0.54f)
@@ -198,6 +226,7 @@ object DictionaryBootstrap {
             onProgress("Đang biên dịch Phiên Âm → .vpd...", 0.88f)
             val cPa = engine.nativeCompileTxtToVpd(paSrc.absolutePath, paVpd.absolutePath, false)
             lnSrc.copyTo(lnTxt, overwrite = true)
+            runCatching { gnSrc.copyTo(File(dictDir, NAMES_SOURCE_FILE), overwrite = true) }
 
             if (cVp < 0 || cGn < 0 || cPa < 0) {
                 return@withContext BootstrapReport(
@@ -216,6 +245,7 @@ object DictionaryBootstrap {
                 .putString(KEY_SOURCE_LABEL, "Bộ FULL QuickTranslator + OpenCC (GitHub Pack)")
                 .apply()
 
+            installSucceeded = true
             loadCompiledAndReport(
                 context,
                 engine,
@@ -231,10 +261,12 @@ object DictionaryBootstrap {
                 mmapLoadMs = 0,
                 stats = engine.getStats(),
                 sourceLabel = getSourceLabel(context),
-                error = "Lỗi tải bộ FULL: ${t.message ?: "không rõ"}"
+                error = if (cancelFlag.get()) "Đã hủy tải bộ từ điển FULL"
+                else "Lỗi tải bộ FULL: ${t.message ?: "không rõ"}"
             )
         } finally {
-            stageDir.deleteRecursively()
+            // On cancel/failure keep the .part file so the next attempt resumes.
+            if (installSucceeded) stageDir.deleteRecursively()
         }
     }
 
@@ -312,16 +344,20 @@ object DictionaryBootstrap {
     private fun downloadWithRedirects(
         startUrl: String,
         target: File,
+        cancelFlag: AtomicBoolean = AtomicBoolean(false),
         onBytes: (read: Long, total: Long) -> Unit
     ) {
         var currentUrl = startUrl
         var redirects = 0
         while (redirects < 6) {
+            if (cancelFlag.get()) error("Đã hủy tải bộ từ điển FULL")
+            val existing = if (target.exists()) target.length() else 0L
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = 15_000
                 readTimeout = 30_000
                 setRequestProperty("User-Agent", "VietPhraseBrowser/2.4")
+                if (existing > 0L) setRequestProperty("Range", "bytes=$existing-")
             }
             val code = conn.responseCode
             if (code in 301..308) {
@@ -331,18 +367,32 @@ object DictionaryBootstrap {
                 redirects++
                 continue
             }
+            if (code == 416 && existing > 0L) {
+                // Range already complete on a previous attempt.
+                conn.disconnect()
+                onBytes(existing, existing)
+                return
+            }
             if (code !in 200..299) {
                 conn.disconnect()
                 error("HTTP $code")
             }
-            val total = conn.contentLengthLong
+            val isResume = code == 206 && existing > 0L
+            val contentLen = conn.contentLengthLong
+            val total = when {
+                contentLen <= 0L -> 0L
+                isResume -> existing + contentLen
+                else -> contentLen
+            }
             try {
                 conn.inputStream.use { input ->
-                    target.outputStream().use { output ->
+                    FileOutputStream(target, isResume).use { output ->
                         val buf = ByteArray(16_384)
-                        var readTotal = 0L
+                        var readTotal = if (isResume) existing else 0L
                         var lastEmit = 0L
+                        onBytes(readTotal, total)
                         while (true) {
+                            if (cancelFlag.get()) error("Đã hủy tải bộ từ điển FULL")
                             val n = input.read(buf)
                             if (n <= 0) break
                             output.write(buf, 0, n)
@@ -353,6 +403,7 @@ object DictionaryBootstrap {
                                 onBytes(readTotal, total)
                             }
                         }
+                        if (cancelFlag.get()) error("Đã hủy tải bộ từ điển FULL")
                         onBytes(readTotal, total)
                     }
                 }

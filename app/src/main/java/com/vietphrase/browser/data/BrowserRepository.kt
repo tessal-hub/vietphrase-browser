@@ -4,13 +4,17 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import com.vietphrase.browser.browser.BatchChapterDownloader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.security.MessageDigest
 
 class BrowserRepository(context: Context) {
+    private val appContext = context.applicationContext
+    private val appFilesDir = context.filesDir
     private val helper = AppDatabase(context)
 
     companion object {
@@ -30,42 +34,262 @@ class BrowserRepository(context: Context) {
             }
         }
 
-        /**
-         * Derives a stable story URL prefix by dropping query/fragment and
-         * the trailing chapter file segment when present.
-         * e.g. https://m.biquge.com/book/12345/chap1.html -> https://m.biquge.com/book/12345/
-         */
-        fun deriveUrlPrefix(rawUrl: String): String {
-            val uri = try {
-                Uri.parse(rawUrl)
-            } catch (_: Throwable) {
-                return rawUrl
+        private val GENERIC_CONTAINER_SEGMENTS = setOf(
+            "book", "books", "txt", "novel", "novels", "shuku", "b", "n",
+            "info", "read", "html", "xs", "shu", "files", "article",
+            "chapter", "chapters", "index", "list", "mulu", "story", "stories"
+        )
+
+        private val BOOK_ID_CONTAINERS = setOf(
+            "book", "books", "txt", "novel", "novels", "shuku", "n",
+            "info", "read", "chapter", "chapters", "xs", "shu"
+        )
+
+        private val URL_REGEX = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*)://([^/?#]+)(/[^?#]*)?.*$")
+        private val BOOK_CHAPTER_DASH_REGEX = Regex("^(book-|read-|ch-|chapter-)?(\\d+)[-_](\\d+)(?:\\.[a-z0-9]+)?$", RegexOption.IGNORE_CASE)
+        private val STRIPPABLE_HOST_PREFIXES = listOf("www.", "m.", "wap.", "mobile.", "tw.", "big5.")
+        private val SEARCH_OR_UTILITY_HOST_MARKERS = listOf(
+            "google.", "bing.com", "baidu.com", "sogou.com", "so.com",
+            "duckduckgo.com", "yandex.", "yahoo."
+        )
+        private val NON_STORY_ROOT_SEGMENTS = setOf(
+            "search", "s", "login", "register", "signup", "user", "account",
+            "rank", "top", "sort", "category", "categories", "tag", "tags",
+            "history", "shelf", "bookshelf", "about", "help", "feedback"
+        )
+        private val BOOK_TITLE_GUILLEMET_REGEX = Regex("《([^》]{1,48})》")
+        private val BOOK_TITLE_LEADING_QUOTE_REGEX = Regex("^[«《“\"]([^»》”\"]{2,48})[»》”\"]")
+        private val CHAPTER_MARKER_REGEX = Regex("(?:^|\\s|[-_:|·])(第\\s*[0-9零〇一二两三四五六七八九十百千万]+\\s*[章回节卷集话]|Ch(?:ương|\\.)?\\s*\\d+|Đệ\\s+\\d+\\s+(?:chương|hồi|tiết))", RegexOption.IGNORE_CASE)
+        private val CHAPTER_ONLY_TITLE_REGEX = Regex("^(第\\s*[0-9零〇一二两三四五六七八九十百千万]+\\s*[章回节卷集话]|Ch(?:ương|\\.)?\\s*\\d+|Đệ\\s+\\d+\\s+(?:chương|hồi|tiết))\\b", RegexOption.IGNORE_CASE)
+        private val CJK_CHAR_REGEX = Regex("[\\u3400-\\u9FFF]")
+
+        fun looksLikeChapterTitle(title: String): Boolean =
+            CHAPTER_ONLY_TITLE_REGEX.containsMatchIn(title.trim())
+
+        private data class ParsedUrl(
+            val scheme: String,
+            val host: String,
+            val port: String,
+            val path: String
+        )
+
+        private fun parseHttpLikeUrl(rawUrl: String): ParsedUrl? {
+            val trimmed = rawUrl.trim()
+            val m = URL_REGEX.matchEntire(trimmed) ?: return null
+            val scheme = m.groupValues[1].lowercase()
+            var authority = m.groupValues[2].lowercase()
+            val atIdx = authority.lastIndexOf('@')
+            if (atIdx >= 0) authority = authority.substring(atIdx + 1)
+
+            val colonIdx = authority.lastIndexOf(':')
+            val host: String
+            val rawPort: String
+            if (colonIdx > 0 && !authority.endsWith("]")) {
+                host = authority.substring(0, colonIdx)
+                rawPort = authority.substring(colonIdx + 1)
+            } else {
+                host = authority
+                rawPort = ""
             }
-            val scheme = uri.scheme ?: return rawUrl
-            val authority = uri.authority ?: return rawUrl
-            val path = uri.encodedPath ?: "/"
-            val trimmed = when {
-                path.isEmpty() || path == "/" -> "/"
-                path.endsWith("/") -> path
-                else -> {
-                    val lastSlash = path.lastIndexOf('/')
-                    if (lastSlash >= 0) path.substring(0, lastSlash + 1) else "/"
+            val port = when {
+                scheme == "http" && rawPort == "80" -> ""
+                scheme == "https" && rawPort == "443" -> ""
+                else -> rawPort
+            }
+            val path = m.groupValues[3].ifEmpty { "/" }
+            return ParsedUrl(scheme, host, port, path)
+        }
+
+        fun canonicalHost(host: String): String {
+            var h = host.trim().lowercase()
+            var changed = true
+            while (changed) {
+                changed = false
+                for (prefix in STRIPPABLE_HOST_PREFIXES) {
+                    if (h.startsWith(prefix)) {
+                        val candidate = h.removePrefix(prefix)
+                        if (candidate.contains('.')) {
+                            h = candidate
+                            changed = true
+                            break
+                        }
+                    }
                 }
             }
-            return "$scheme://$authority$trimmed"
+            return h
+        }
+
+        /**
+         * Normalizes scheme (http/https ignored), mobile/www subdomains, default ports,
+         * and drops query/fragment so story matching works reliably across m./www./http/https.
+         */
+        fun canonicalizeForMatch(rawUrl: String): String {
+            val parsed = parseHttpLikeUrl(rawUrl) ?: return rawUrl.trim().lowercase()
+            val cHost = canonicalHost(parsed.host)
+            val portPart = if (parsed.port.isNotEmpty()) ":${parsed.port}" else ""
+            val cleanPath = parsed.path.replace(Regex("/{2,}"), "/").ifEmpty { "/" }
+            return "$cHost$portPart$cleanPath"
+        }
+
+        private fun extractBookId(parsed: ParsedUrl): String? {
+            val segs = parsed.path.split('/').filter { it.isNotEmpty() }
+            for (i in 0 until segs.size - 1) {
+                if (segs[i].lowercase() in BOOK_ID_CONTAINERS) {
+                    val rawId = segs[i + 1].substringBefore('.').substringBefore('_')
+                    val dashMatch = BOOK_CHAPTER_DASH_REGEX.matchEntire(segs[i + 1])
+                    val id = dashMatch?.groupValues?.get(2) ?: rawId
+                    if (id.length >= 4 && id.all { it.isLetterOrDigit() }) {
+                        return id.lowercase()
+                    }
+                }
+            }
+            if (segs.size == 1) {
+                val dashMatch = BOOK_CHAPTER_DASH_REGEX.matchEntire(segs[0])
+                if (dashMatch != null && dashMatch.groupValues[2].length >= 4) {
+                    return dashMatch.groupValues[2].lowercase()
+                }
+            }
+            return null
+        }
+
+        /**
+         * Derives a stable, canonical story URL prefix by normalizing http/https,
+         * stripping m./www. subdomains, dropping query/fragment, and stripping trailing
+         * chapter segments (even when the site uses trailing slashes like /txt/12345/67890/).
+         */
+        fun deriveUrlPrefix(rawUrl: String): String {
+            val parsed = parseHttpLikeUrl(rawUrl) ?: return rawUrl.trim()
+            val normScheme = if (parsed.scheme == "http" || parsed.scheme == "https") "https" else parsed.scheme
+            val cHost = canonicalHost(parsed.host)
+            val portPart = if (parsed.port.isNotEmpty()) ":${parsed.port}" else ""
+            val cleanPath = parsed.path.replace(Regex("/{2,}"), "/").ifEmpty { "/" }
+            val segs = cleanPath.split('/').filter { it.isNotEmpty() }
+            val endsWithSlash = cleanPath.endsWith("/")
+
+            if (segs.isEmpty()) {
+                return "$normScheme://$cHost$portPart/"
+            }
+
+            // Single-segment or generic-parent book-chapter slug like /book-12345-1.html or /shuku/172345-987654/
+            val lastSeg = segs.last()
+            val parentSegs = segs.dropLast(1)
+            val dashMatch = BOOK_CHAPTER_DASH_REGEX.matchEntire(lastSeg)
+            if (dashMatch != null && (parentSegs.isEmpty() || parentSegs.all { it.lowercase() in GENERIC_CONTAINER_SEGMENTS })) {
+                val slugPrefix = dashMatch.groupValues[1]
+                val bookId = dashMatch.groupValues[2]
+                val sep = if (lastSeg.contains("${slugPrefix}${bookId}-", ignoreCase = true)) "-" else "_"
+                val parentPath = if (parentSegs.isEmpty()) "/" else "/${parentSegs.joinToString("/")}/"
+                return "$normScheme://$cHost$portPart$parentPath$slugPrefix$bookId$sep"
+            }
+
+            val keptSegs = when {
+                !endsWithSlash && segs.size == 2 && !lastSeg.contains('.') && segs[0].lowercase() in BOOK_ID_CONTAINERS -> segs
+                !endsWithSlash -> segs.dropLast(1)
+                segs.size >= 3 -> segs.dropLast(1)
+                segs.size == 2 -> {
+                    if (segs[0].lowercase() in GENERIC_CONTAINER_SEGMENTS) segs else segs.dropLast(1)
+                }
+                else -> segs
+            }
+
+            val dirPath = if (keptSegs.isEmpty()) "/" else "/${keptSegs.joinToString("/")}/"
+            return "$normScheme://$cHost$portPart$dirPath"
+        }
+
+        fun isAutoTrackableStoryUrl(
+            url: String,
+            pageTitle: String = "",
+            fromReader: Boolean = false
+        ): Boolean {
+            val trimmed = url.trim()
+            if (trimmed.isBlank()) return false
+            val parsed = parseHttpLikeUrl(trimmed) ?: return false
+            if (parsed.scheme != "http" && parsed.scheme != "https") return false
+            val cHost = canonicalHost(parsed.host)
+            if (cHost.isBlank()) return false
+            if (cHost == "appassets.androidplatform.net") return true
+            if (SEARCH_OR_UTILITY_HOST_MARKERS.any { marker ->
+                    cHost == marker.trimEnd('.') || cHost.startsWith(marker) || cHost.endsWith(".$marker") || cHost.contains(".$marker")
+                }
+            ) {
+                return false
+            }
+            if (fromReader) return true
+
+            val cleanPath = parsed.path.replace(Regex("/{2,}"), "/").ifEmpty { "/" }
+            val segs = cleanPath.split('/').filter { it.isNotEmpty() }
+            if (segs.isEmpty()) {
+                // Avoid cluttering Bookshelf with site homepages (e.g. m.qidian.com/)
+                return BOOK_TITLE_GUILLEMET_REGEX.containsMatchIn(pageTitle)
+            }
+            if (extractBookId(parsed) != null) return true
+            val firstSeg = segs.first().lowercase()
+            if (firstSeg in NON_STORY_ROOT_SEGMENTS && segs.size <= 2 && segs.none { s -> s.any { it.isDigit() } }) {
+                return false
+            }
+            return true
+        }
+
+        fun extractCleanBookTitle(
+            url: String,
+            rawTitle: String,
+            convertTitle: (String) -> String = { it }
+        ): String {
+            val fallback = friendlyTitleForUrl(url)
+            val titleTrimmed = rawTitle.trim()
+            if (titleTrimmed.isEmpty()) return fallback
+
+            val guillemetMatch = BOOK_TITLE_GUILLEMET_REGEX.find(titleTrimmed)
+            val quoteMatch = BOOK_TITLE_LEADING_QUOTE_REGEX.find(titleTrimmed)
+            var candidate = (guillemetMatch?.groupValues?.get(1) ?: quoteMatch?.groupValues?.get(1))?.trim() ?: ""
+
+            if (candidate.isEmpty()) {
+                var stripped = titleTrimmed
+                // Strip site branding suffixes like " - 起点中文网手机版", " _ 69书吧", " | Czbooks"
+                val suffixSeparators = listOf(" - ", " _ ", " | ", " – ", " — ", "_小说", "_起点")
+                for (sep in suffixSeparators) {
+                    val idx = stripped.indexOf(sep)
+                    if (idx >= 2) {
+                        stripped = stripped.substring(0, idx).trim()
+                    }
+                }
+                // Check if stripped starts with "BookName Chapter X"
+                val chMatch = CHAPTER_MARKER_REGEX.find(stripped)
+                if (chMatch != null && chMatch.range.first >= 2) {
+                    val prefix = stripped.substring(0, chMatch.range.first).trim(' ', '-', '_', ':', '·', '《', '》')
+                    if (prefix.length >= 2) {
+                        candidate = prefix
+                    }
+                }
+                if (candidate.isEmpty()) {
+                    candidate = stripped.trim(' ', '-', '_', '|', '·')
+                }
+            }
+
+            if (candidate.isEmpty()) return fallback
+            if (CJK_CHAR_REGEX.containsMatchIn(candidate)) {
+                val converted = runCatching { convertTitle(candidate).trim() }.getOrDefault("")
+                if (converted.isNotEmpty()) {
+                    candidate = converted
+                }
+            }
+            // Capitalize first letter gracefully without mutating inside acronyms
+            val pretty = candidate.replaceFirstChar { ch ->
+                if (ch.isLowerCase()) ch.titlecase() else ch.toString()
+            }.trim()
+            return pretty.ifEmpty { fallback }.take(44)
         }
 
         fun friendlyTitleForUrl(url: String): String {
-            val uri = try {
-                Uri.parse(url)
+            val host = parseHttpLikeUrl(url)?.host ?: try {
+                Uri.parse(url).host
             } catch (_: Throwable) {
-                return url
-            }
-            val host = uri.host ?: return url
+                null
+            } ?: return url
             return if (host == "appassets.androidplatform.net") {
                 "Demo · Lâm Động"
             } else {
-                host.removePrefix("www.").removePrefix("m.")
+                canonicalHost(host)
             }
         }
     }
@@ -184,6 +408,24 @@ class BrowserRepository(context: Context) {
         helper.writableDatabase.delete(AppDatabase.TBL_HISTORY, null, null)
     }
 
+    suspend fun getReadingStats(): ReadingStats = withContext(Dispatchers.IO) {
+        val db = helper.readableDatabase
+        fun countOf(table: String): Int = db.rawQuery("SELECT COUNT(*) FROM $table", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+        val (minutesToday, minutesTotal) = ReadingStatsStore.read(appContext)
+        ReadingStats(
+            storyCount = countOf(AppDatabase.TBL_PROFILES),
+            savedNameCount = countOf(AppDatabase.TBL_NAMES),
+            bookmarkCount = countOf(AppDatabase.TBL_BOOKMARKS),
+            offlineChapterCount = BatchChapterDownloader.totalSavedChapterCount(appContext),
+            offlineBytes = BatchChapterDownloader.totalSavedBytes(appContext),
+            minutesToday = minutesToday,
+            minutesTotal = minutesTotal,
+            polishCacheCount = countOf(AppDatabase.TBL_POLISH_CACHE)
+        )
+    }
+
     // ---- Story Profiles & Story Names ----
 
     suspend fun getAllStoryProfiles(): List<StoryProfile> = withContext(Dispatchers.IO) {
@@ -219,10 +461,54 @@ class BrowserRepository(context: Context) {
         list
     }
 
-    /** Finds the matching StoryProfile with the longest url_prefix for the given URL. */
+    suspend fun getProfileById(storyId: Long): StoryProfile? = withContext(Dispatchers.IO) {
+        if (storyId <= 0L) return@withContext null
+        val db = helper.readableDatabase
+        db.rawQuery(
+            """
+            SELECT p.id, p.title, p.url_prefix, p.last_url, p.updated_at, COUNT(n.id),
+                   p.last_title, p.last_scroll_y, p.last_in_reader
+            FROM ${AppDatabase.TBL_PROFILES} p
+            LEFT JOIN ${AppDatabase.TBL_NAMES} n ON n.story_id = p.id
+            WHERE p.id = ?
+            GROUP BY p.id
+            LIMIT 1
+            """.trimIndent(),
+            arrayOf(storyId.toString())
+        ).use { c ->
+            if (!c.moveToFirst()) null
+            else StoryProfile(
+                id = c.getLong(0),
+                title = c.getString(1),
+                urlPrefix = c.getString(2),
+                lastUrl = c.getString(3),
+                updatedAt = c.getLong(4),
+                nameCount = c.getInt(5),
+                lastTitle = c.getString(6) ?: "",
+                lastScrollY = c.getInt(7),
+                lastInReader = c.getInt(8) != 0
+            )
+        }
+    }
+
+    /**
+     * Finds the best matching StoryProfile for the given URL, resilient to:
+     * - http vs https
+     * - www. / m. / wap. mobile subdomain switches
+     * - trailing-slash chapter URLs saved in older profiles
+     * - TOC (/book/12345.htm) vs chapter (/txt/12345/67890) on the same host
+     */
     suspend fun findMatchingProfile(url: String): StoryProfile? = withContext(Dispatchers.IO) {
+        if (url.isBlank()) return@withContext null
+        val canonUrl = canonicalizeForMatch(url)
+        val parsedUrl = parseHttpLikeUrl(url)
+        val urlCanonHost = parsedUrl?.let { canonicalHost(it.host) } ?: ""
+        val urlBookId = parsedUrl?.let { extractBookId(it) }
+
         val db = helper.readableDatabase
         var best: StoryProfile? = null
+        var bestScore = -1
+
         db.rawQuery(
             """
             SELECT p.id, p.title, p.url_prefix, p.last_url, p.updated_at, COUNT(n.id),
@@ -230,38 +516,86 @@ class BrowserRepository(context: Context) {
             FROM ${AppDatabase.TBL_PROFILES} p
             LEFT JOIN ${AppDatabase.TBL_NAMES} n ON n.story_id = p.id
             GROUP BY p.id
-            ORDER BY LENGTH(p.url_prefix) DESC
+            ORDER BY p.updated_at DESC
             """.trimIndent(),
             null
         ).use { c ->
             while (c.moveToNext()) {
                 val prefix = c.getString(2)
-                if (url.startsWith(prefix)) {
-                    best = StoryProfile(
-                        id = c.getLong(0),
-                        title = c.getString(1),
-                        urlPrefix = prefix,
-                        lastUrl = c.getString(3),
-                        updatedAt = c.getLong(4),
-                        nameCount = c.getInt(5),
-                        lastTitle = c.getString(6) ?: "",
-                        lastScrollY = c.getInt(7),
-                        lastInReader = c.getInt(8) != 0
-                    )
-                    break
+                val lastUrl = c.getString(3)
+                val nameCount = c.getInt(5)
+                val canonPrefix = canonicalizeForMatch(prefix)
+                val canonPrefixNoSlash = canonPrefix.removeSuffix("/")
+
+                var score = -1
+                if (canonUrl.startsWith(canonPrefix) || canonUrl == canonPrefixNoSlash) {
+                    score = 10_000 + canonPrefix.length * 10
+                } else {
+                    // Legacy profile recovery: older app versions kept trailing-slash chapter paths
+                    val derivedPrefix = canonicalizeForMatch(deriveUrlPrefix(prefix))
+                    val derivedSlashIdx = derivedPrefix.indexOf('/')
+                    val isRootOnly = derivedSlashIdx < 0 || derivedPrefix.substring(derivedSlashIdx) == "/"
+                    if (!isRootOnly && derivedPrefix.isNotEmpty() && canonUrl.startsWith(derivedPrefix)) {
+                        score = 5_000 + derivedPrefix.length * 10
+                    } else if (urlCanonHost.isNotEmpty() && urlBookId != null) {
+                        val parsedPref = parseHttpLikeUrl(prefix) ?: parseHttpLikeUrl(lastUrl)
+                        val prefHost = parsedPref?.let { canonicalHost(it.host) } ?: ""
+                        if (prefHost == urlCanonHost) {
+                            val prefBookId = extractBookId(parsedPref!!)
+                                ?: parseHttpLikeUrl(lastUrl)?.let { extractBookId(it) }
+                            if (prefBookId == urlBookId) {
+                                score = 2_000 + urlBookId.length * 10
+                            }
+                        }
+                    }
+                }
+
+                if (score > 0) {
+                    if (nameCount > 0) score += 5
+                    if (score > bestScore) {
+                        bestScore = score
+                        best = StoryProfile(
+                            id = c.getLong(0),
+                            title = c.getString(1),
+                            urlPrefix = prefix,
+                            lastUrl = lastUrl,
+                            updatedAt = c.getLong(4),
+                            nameCount = nameCount,
+                            lastTitle = c.getString(6) ?: "",
+                            lastScrollY = c.getInt(7),
+                            lastInReader = c.getInt(8) != 0
+                        )
+                    }
                 }
             }
         }
         best
     }
 
-    suspend fun getOrCreateProfileForUrl(url: String, pageTitle: String): StoryProfile =
+    suspend fun getOrCreateProfileForUrl(
+        url: String,
+        pageTitle: String,
+        preferredBookTitle: String = ""
+    ): StoryProfile =
         withContext(Dispatchers.IO) {
             val existing = findMatchingProfile(url)
+            val fallbackHostTitle = friendlyTitleForUrl(url)
+            val resolvedBookTitle = preferredBookTitle.trim().take(44).ifBlank {
+                extractCleanBookTitle(url, pageTitle)
+            }
             if (existing != null) {
+                val shouldUpgradeTitle = resolvedBookTitle.isNotBlank() &&
+                    resolvedBookTitle != fallbackHostTitle &&
+                    !looksLikeChapterTitle(resolvedBookTitle) &&
+                    (existing.title == fallbackHostTitle ||
+                        looksLikeChapterTitle(existing.title) ||
+                        existing.title.equals(canonicalHost(parseHttpLikeUrl(url)?.host ?: ""), ignoreCase = true) ||
+                        existing.title.startsWith("http", ignoreCase = true))
+                val nextTitle = if (shouldUpgradeTitle) resolvedBookTitle else existing.title
                 val cv = ContentValues().apply {
                     put("last_url", url)
                     put("updated_at", System.currentTimeMillis())
+                    if (shouldUpgradeTitle) put("title", nextTitle)
                     if (pageTitle.isNotBlank()) put("last_title", pageTitle.take(80))
                 }
                 helper.writableDatabase.update(
@@ -271,13 +605,14 @@ class BrowserRepository(context: Context) {
                     arrayOf(existing.id.toString())
                 )
                 return@withContext existing.copy(
+                    title = nextTitle,
                     lastUrl = url,
                     lastTitle = pageTitle.take(80).ifBlank { existing.lastTitle }
                 )
             }
 
             val prefix = deriveUrlPrefix(url)
-            val title = pageTitle.take(40).ifBlank { friendlyTitleForUrl(url) }
+            val title = resolvedBookTitle.ifBlank { fallbackHostTitle }
             val now = System.currentTimeMillis()
             val id = helper.writableDatabase.insertWithOnConflict(
                 AppDatabase.TBL_PROFILES,
@@ -300,6 +635,18 @@ class BrowserRepository(context: Context) {
             }
         }
 
+    suspend fun deleteProfile(storyId: Long) = withContext(Dispatchers.IO) {
+        if (storyId <= 0L) return@withContext
+        helper.writableDatabase.delete(
+            AppDatabase.TBL_PROFILES,
+            "id = ?",
+            arrayOf(storyId.toString())
+        )
+        runCatching {
+            File(appFilesDir, "offline_books/story_${storyId}.json").delete()
+        }
+    }
+
     suspend fun updateReadingProgress(
         storyId: Long,
         lastUrl: String,
@@ -310,7 +657,7 @@ class BrowserRepository(context: Context) {
         val cv = ContentValues().apply {
             if (lastUrl.isNotBlank()) put("last_url", lastUrl)
             if (lastTitle.isNotBlank()) put("last_title", lastTitle.take(80))
-            put("last_scroll_y", scrollY.coerceAtLeast(0))
+            if (scrollY >= 0) put("last_scroll_y", scrollY)
             put("last_in_reader", if (inReader) 1 else 0)
             put("updated_at", System.currentTimeMillis())
         }
@@ -652,24 +999,25 @@ class BrowserRepository(context: Context) {
                 if (prefix.isEmpty()) continue
                 val title = obj.optString("title", "").ifBlank { friendlyTitleForUrl(prefix) }
                 val lastUrl = obj.optString("lastUrl", prefix).ifBlank { prefix }
-                db.insertWithOnConflict(
-                    AppDatabase.TBL_PROFILES,
-                    null,
-                    ContentValues().apply {
-                        put("title", title)
-                        put("url_prefix", prefix)
-                        put("last_url", lastUrl)
-                        put("updated_at", obj.optLong("updatedAt", now))
-                        put("last_title", obj.optString("lastTitle", ""))
-                        put("last_scroll_y", obj.optInt("lastScrollY", 0))
-                        put("last_in_reader", if (obj.optBoolean("lastInReader", false)) 1 else 0)
-                    },
-                    SQLiteDatabase.CONFLICT_REPLACE
-                )
-                val id = db.rawQuery(
+                val existingId = db.rawQuery(
                     "SELECT id FROM ${AppDatabase.TBL_PROFILES} WHERE url_prefix = ? LIMIT 1",
                     arrayOf(prefix)
                 ).use { c -> if (c.moveToFirst()) c.getLong(0) else -1L }
+                val cv = ContentValues().apply {
+                    put("title", title)
+                    put("url_prefix", prefix)
+                    put("last_url", lastUrl)
+                    put("updated_at", obj.optLong("updatedAt", now))
+                    put("last_title", obj.optString("lastTitle", ""))
+                    put("last_scroll_y", obj.optInt("lastScrollY", 0))
+                    put("last_in_reader", if (obj.optBoolean("lastInReader", false)) 1 else 0)
+                }
+                val id = if (existingId > 0) {
+                    db.update(AppDatabase.TBL_PROFILES, cv, "id = ?", arrayOf(existingId.toString()))
+                    existingId
+                } else {
+                    db.insertWithOnConflict(AppDatabase.TBL_PROFILES, null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+                }
                 if (id > 0) {
                     prefixToId[prefix] = id
                     pCount++

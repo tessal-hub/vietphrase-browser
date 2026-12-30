@@ -47,9 +47,12 @@ Mở trực tiếp trang web tiếng Trung (bách khoa, bài viết, tài liệu
   - Tích hợp **AdBlock cosmetic CSS** (`adblock_cosmetic.css` chặn banner chen giữa, popup, nút tải app giả), **Site Rules JSON động** (`site_rules.json` cho phép nạp rule tùy chỉnh không cần cài lại APK), bẻ khoá chống copy (`user-select: none`), lọc dòng quảng cáo rác (`记住网址`, `本章未完`, URL thừa...), tải trước trang sau, và đa tab (1–5 tab).
 - **Tải offline hàng loạt & Xuất sách `.EPUB` / `.TXT`:**
   - Trong **Tủ → Tủ truyện**, tải liên tiếp **10 / 25 / 50 chương** lưu cục bộ và xuất thẳng ra **EPUB 3** hoặc **UTF-8 TXT** (hỗ trợ cả bản đơn ngữ Việt lẫn **song ngữ Trung–Việt** cho Moon+ Reader, KOReader, Kindle, Calibre).
+- **Cập nhật OTA qua GitHub Releases:**
+  - App tự kiểm tra bản mới (tối đa 1 lần/ngày, im lặng nếu không có) hoặc kiểm tra thủ công tại **`Tủ → Từ điển → Cập nhật ứng dụng (OTA)`**.
+  - Tự chọn đúng APK **Lite** hoặc **Full** theo bản đang cài, tải kèm tiến độ, xác minh **SHA-256** (lấy từ GitHub API) và mở trình cài đặt Android (xin quyền "Cài đặt ứng dụng không rõ nguồn gốc" nếu chưa bật).
 - **APK gọn nhẹ (R8 shrinking) & Kiểm thử tự động (CI):**
   - Bản Release bật **R8 + resource shrinking** kèm tách `full_pack.zip` tải on-demand → dung lượng APK giảm từ **`25.1 MB` → `~7 MB`**!
-  - Kèm **C++ host regression tests (CTest)**, **10 JVM unit tests (JUnit)** và **GitHub Actions CI** (`.github/workflows/android-ci.yml`).
+  - Kèm **C++ host regression tests (CTest)**, **22 JVM unit tests (JUnit)** và **GitHub Actions CI** (`.github/workflows/android-ci.yml`).
 
 ---
 
@@ -197,6 +200,20 @@ gradle assembleDebug
 ```
 
 File APK xuất ra tại `app/build/outputs/apk/debug/app-debug.apk`.
+
+---
+
+## Phát hành bản cập nhật OTA (GitHub Releases)
+
+App đọc `https://api.github.com/repos/tessal-hub/vietphrase-browser/releases?per_page=20`, bỏ qua release `draft`/`prerelease` và tag không phải dạng `vX.Y.Z` (nên release `dict-pack-*` không ảnh hưởng). Với bản mới hơn `versionName` đang cài, app tải asset `.apk` có `-full-` trong tên nếu đang dùng bản **Full**, ngược lại chọn bản **Lite**.
+
+Checklist mỗi lần phát hành:
+1. Tăng `versionCode` (+1) và `versionName` trong `app/build.gradle.kts`.
+2. Ký bằng **cùng một keystore** với bản người dùng đang cài (Android chỉ cho cài đè khi cùng chữ ký; nếu đổi keystore, người dùng phải gỡ rồi cài lại). Tạo keystore 1 lần bằng `keytool` (xem `keystore.properties.example`), giữ file `.keystore` + `keystore.properties` ở nơi an toàn (cả hai đều đã gitignore). Khai báo 4 GitHub Secrets `KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` để workflow `.github/workflows/release.yml` ký tự động khi push tag `v*.*.*`; thiếu secrets workflow sẽ rơi xuống ký debug kèm cảnh báo.
+3. Cách dễ nhất: push tag `vX.Y.Z` (không *prerelease*) — workflow tự build 2 flavor, đổi tên APK (`VietPhrase-Browser-vX.Y.Z-arm64-v8a.apk` và `...-full-arm64-v8a.apk`), sinh `SHA256SUMS.txt` và tạo GitHub Release. Làm tay thì giữ nguyên quy ước tên file này.
+4. Không đổi `applicationId` và không đổi tên asset pattern nếu không cập nhật lại logic trong `UpdateManager.kt`.
+
+**Cập nhật Site Rules không cần APK mới:** tạo một GitHub Release riêng với tag `site-rules-vN` (đang dùng `site-rules-v1`), đính kèm `site_rules.json` và `site_rules.sha256` (nội dung là 1 dòng hex SHA-256 của file json). App kiểm tra bản này cùng nhịp kiểm tra OTA hằng ngày, hoặc thủ công tại **Tủ → Từ điển → Tải Site Rules mới nhất**. Muốn phát hành đợt rules mới: tạo tag `site-rules-v(N+1)` và cập nhật `REMOTE_RULES_VERSION` + 2 URL trong `SiteRulesUpdater` (`SiteRuleRegistry.kt`).
 
 ---
 

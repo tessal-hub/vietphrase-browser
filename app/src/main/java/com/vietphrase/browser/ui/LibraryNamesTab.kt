@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +44,8 @@ import com.vietphrase.browser.data.GlobalOverrideEntry
 import com.vietphrase.browser.data.StoryNameEntry
 import com.vietphrase.browser.data.StoryProfile
 import com.vietphrase.browser.engine.NerCandidate
+import com.vietphrase.browser.engine.ReverseHit
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun LibraryNamesTab(
@@ -58,7 +61,8 @@ internal fun LibraryNamesTab(
     onAddGlobalOverride: (zh: String, vi: String) -> Unit,
     onDeleteGlobalOverride: (zh: String) -> Unit,
     onImportStoryNamesTxt: () -> Unit,
-    onExportStoryNamesTxt: () -> Unit
+    onExportStoryNamesTxt: () -> Unit,
+    onReverseSearch: suspend (String) -> List<ReverseHit> = { emptyList() }
 ) {
     var showGlobal by remember { mutableStateOf(false) }
     var zhInput by remember { mutableStateOf("") }
@@ -324,6 +328,78 @@ internal fun LibraryNamesTab(
                     items(globalOverrides, key = { it.id }) { entry ->
                         LibraryNameRow(entry.zhKey, entry.viValue) { onDeleteGlobalOverride(entry.zhKey) }
                     }
+                }
+            }
+        }
+
+        HorizontalDivider()
+
+        var reverseQuery by remember { mutableStateOf("") }
+        var reverseResults by remember { mutableStateOf<List<ReverseHit>>(emptyList()) }
+        var reverseSearching by remember { mutableStateOf(false) }
+        var reverseSearched by remember { mutableStateOf(false) }
+        val reverseScope = rememberCoroutineScope()
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Tra ngược Việt → Trung",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "Theo Names + từ đã lưu. Gõ có dấu hay không dấu đều được.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = reverseQuery,
+                    onValueChange = { reverseQuery = it },
+                    label = { Text("Nghĩa tiếng Việt") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = {
+                        reverseSearching = true
+                        reverseScope.launch {
+                            reverseResults = onReverseSearch(reverseQuery)
+                            reverseSearched = true
+                            reverseSearching = false
+                        }
+                    },
+                    enabled = !reverseSearching && reverseQuery.isNotBlank()
+                ) { Text("Tra", fontSize = 12.sp) }
+            }
+            when {
+                reverseSearching -> Text(
+                    text = "Đang tra...",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                reverseSearched && reverseResults.isEmpty() -> Text(
+                    text = "Không tìm thấy kết quả.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                else -> reverseResults.forEach { hit ->
+                    Text(
+                        text = "${hit.vi} → ${hit.zh}",
+                        fontSize = 12.sp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }

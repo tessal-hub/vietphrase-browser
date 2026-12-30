@@ -1,9 +1,12 @@
 package com.vietphrase.browser.ui.theme
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import com.vietphrase.browser.browser.ReaderTheme
 
 /**
  * Jade-tinted obsidian design tokens for VietPhrase Browser.
@@ -69,4 +72,61 @@ fun VpTheme(content: @Composable () -> Unit) {
         colorScheme = VpDarkColorScheme,
         content = content
     )
+}
+
+/**
+ * Maps a [ReaderTheme] to a complete Material 3 [ColorScheme] (light or dark)
+ * so no Material 3 component inside Reader Mode or ReaderSettingsSheet ever
+ * falls back to dark-mode light text on light paper.
+ */
+fun readerColorScheme(theme: ReaderTheme): ColorScheme {
+    return if (theme.isLight) {
+        lightColorScheme(
+            primary = theme.accent,
+            onPrimary = Color.White,
+            primaryContainer = theme.accentBg,
+            onPrimaryContainer = theme.onAccentBg,
+            secondary = theme.accent,
+            onSecondary = Color.White,
+            secondaryContainer = theme.accentBg,
+            onSecondaryContainer = theme.onAccentBg,
+            background = theme.bg,
+            onBackground = theme.fg,
+            surface = theme.surface,
+            onSurface = theme.fg,
+            surfaceVariant = theme.bg,
+            onSurfaceVariant = theme.sub,
+            surfaceContainerLowest = theme.bg,
+            surfaceContainerLow = theme.bg,
+            surfaceContainer = theme.surface,
+            surfaceContainerHigh = theme.surface,
+            surfaceContainerHighest = theme.border,
+            outline = theme.border,
+            outlineVariant = theme.border
+        )
+    } else {
+        darkColorScheme(
+            primary = theme.accent,
+            onPrimary = theme.bg,
+            primaryContainer = theme.accentBg,
+            onPrimaryContainer = theme.onAccentBg,
+            secondary = theme.accent,
+            onSecondary = theme.bg,
+            secondaryContainer = theme.accentBg,
+            onSecondaryContainer = theme.onAccentBg,
+            background = theme.bg,
+            onBackground = theme.fg,
+            surface = theme.surface,
+            onSurface = theme.fg,
+            surfaceVariant = theme.surface,
+            onSurfaceVariant = theme.sub,
+            surfaceContainerLowest = theme.bg,
+            surfaceContainerLow = theme.bg,
+            surfaceContainer = theme.surface,
+            surfaceContainerHigh = theme.surface,
+            surfaceContainerHighest = theme.border,
+            outline = theme.border,
+            outlineVariant = theme.border
+        )
+    }
 }

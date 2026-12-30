@@ -146,21 +146,36 @@
         state.theme = theme || "off";
         var existing = document.getElementById(THEME_STYLE_ID);
         if (state.theme === "off") {
-            if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+            // Keep explicit light color-scheme hint so UA controls and light-dark() stay dark-on-light
+            var lightHintCss = ":root, html { color-scheme: light !important; }";
+            if (!existing) {
+                existing = document.createElement("style");
+                existing.id = THEME_STYLE_ID;
+                var lightHost = document.head || document.documentElement;
+                if (lightHost) lightHost.appendChild(existing);
+            }
+            if (existing) existing.textContent = lightHintCss;
             return;
         }
-        var bg = state.theme === "dark" ? "#121417" : "#f4ecd8";
-        var surface = state.theme === "dark" ? "#1c2026" : "#ebe1c8";
-        var text = state.theme === "dark" ? "#dcdfe4" : "#3a2f23";
-        var link = state.theme === "dark" ? "#7ab8ff" : "#8b4513";
-        var border = state.theme === "dark" ? "#2e3440" : "#d0c2a4";
+        var isDark = state.theme === "dark";
+        var colorScheme = isDark ? "dark" : "light";
+        var bg = isDark ? "#121417" : "#f4ecd8";
+        var surface = isDark ? "#1c2026" : "#e8dec4";
+        var text = isDark ? "#e2e7e6" : "#2e241a";
+        var link = isDark ? "#7ab8ff" : "#0d5b54";
+        var border = isDark ? "#2e3440" : "#c9b99b";
 
-        // Keep opaque surfaces on containers/headers/overlays/dialogs so floating popups never bleed text
+        // Enforce readable text color across all text containers (including <div>) while keeping opaque surfaces on overlays/dialogs
         var css = [
-            "html, body, main, article, section, header, footer, nav, aside,",
+            ":root, html { color-scheme: " + colorScheme + " !important; }",
+            "html, body, main, article, section,",
             ".mw-page-container, .minerva-footer, .header-container, .mw-body, .content {",
             "  background-color: " + bg + " !important; color: " + text + " !important;",
             "}",
+            "div, p, li, h1, h2, h3, h4, h5, h6, span, strong, b, em, i, blockquote, dd, dt, font, label, small, pre, code, figcaption {",
+            "  background-color: transparent !important; color: " + text + " !important; border-color: " + border + " !important;",
+            "}",
+            "header, footer, nav, aside,",
             "dialog, [role='dialog'], [role='alertdialog'], .overlay, .drawer, .mwe-popups,",
             ".mw-notification, .mw-notification-area, .variant-prompt, .banner-container,",
             ".site-notice, .ambox, .mbox-small, table, th, td, .card, .box {",
@@ -170,11 +185,8 @@
             "div[style*='position: sticky'], div[style*='position:sticky'] {",
             "  background-color: " + surface + " !important; color: " + text + " !important; border-color: " + border + " !important;",
             "}",
-            "p, li, h1, h2, h3, h4, h5, h6, span, a, strong, b, em, i, blockquote, dd, dt {",
-            "  background-color: transparent !important; color: " + text + " !important; border-color: " + border + " !important;",
-            "}",
-            "a, a * { color: " + link + " !important; }",
-            "input, button, select { background-color: " + surface + " !important; color: " + text + " !important; border-color: " + border + " !important; }",
+            "a, a * { background-color: transparent !important; color: " + link + " !important; }",
+            "input, button, select, textarea { background-color: " + surface + " !important; color: " + text + " !important; border-color: " + border + " !important; }",
             "img, video, canvas, svg { filter: none !important; }"
         ].join("\n");
 
@@ -184,7 +196,7 @@
             var host = document.head || document.documentElement;
             if (host) host.appendChild(existing);
         }
-        existing.textContent = css;
+        if (existing) existing.textContent = css;
     }
 
     function getEnclosingBlock(node) {
@@ -279,6 +291,26 @@
         return true;
     }
 
+    function snapshotBlockOrig(node) {
+        var blk = getEnclosingBlock(node);
+        if (!blk || blk === document.body || blk === document.documentElement) return;
+        if (blk.__vpOrigBlock && hasCjk(blk.__vpOrigBlock)) return;
+        var raw = "";
+        try {
+            var w = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT, null, false);
+            var cur;
+            while ((cur = w.nextNode())) {
+                raw += (cur.__vpOrig !== undefined ? cur.__vpOrig : (cur.nodeValue || ""));
+            }
+        } catch (_) {
+            raw = blk.textContent || "";
+        }
+        raw = raw.replace(/\s+/g, " ").trim();
+        if (hasCjk(raw)) {
+            blk.__vpOrigBlock = raw;
+        }
+    }
+
     function handleNativeMessage(raw) {
         var msg = raw;
         if (typeof raw === "string") {
@@ -311,6 +343,7 @@
                 if (t.kind === "text") {
                     var node = t.node;
                     if (node && node.isConnected && node.__vpOrig === t.orig) {
+                        snapshotBlockOrig(node);
                         var padded = padInlineBoundaries(node, out);
                         node.__vpOut = padded;
                         if (node.nodeValue !== padded) {
@@ -368,6 +401,9 @@
         if (hasConvertible(val)) {
             node.__vpOrig = val;
             node.__vpOut = undefined;
+            if (hasCjk(val)) {
+                snapshotBlockOrig(node);
+            }
             trackedNodes.add(node);
             if (state.enabled) {
                 pendingNodes.add(node);
@@ -744,8 +780,15 @@
             while ((tn = tw.nextNode())) {
                 titleOrig += (tn.__vpOrig || tn.nodeValue || "");
             }
+            titleOrig = titleOrig.replace(/\s+/g, " ").trim();
+            if (!hasCjk(titleOrig) && titleEl.__vpOrigBlock && hasCjk(titleEl.__vpOrigBlock)) {
+                titleOrig = titleEl.__vpOrigBlock;
+            }
         }
         var isLive = (doc === document);
+        if (!hasCjk(titleOrig) && isLive && origTitle && hasCjk(origTitle)) {
+            titleOrig = origTitle.trim();
+        }
         titleOrig = (titleOrig || (isLive ? origTitle : "") || doc.title || "").trim();
         var titleVi = (titleEl ? titleEl.textContent : doc.title || "").trim();
 
@@ -800,7 +843,11 @@
             while ((cur = walker.nextNode())) {
                 out += (cur.__vpOrig || cur.nodeValue || "");
             }
-            return out.replace(/\s+/g, " ").trim();
+            out = out.replace(/\s+/g, " ").trim();
+            if (!hasCjk(out) && node && node.__vpOrigBlock && hasCjk(node.__vpOrigBlock)) {
+                return node.__vpOrigBlock;
+            }
+            return out;
         }
 
         if (container) {
@@ -835,6 +882,14 @@
             var nextEl = doc.querySelector(rule.nextSelector);
             if (nextEl) nextUrl = resolveHref(nextEl.getAttribute("href") || nextEl.href || "", pageUrl);
         }
+        if (!prevUrl) {
+            var linkPrev = doc.querySelector("head link[rel='prev'][href], link[rel='prev'][href]");
+            if (linkPrev) prevUrl = resolveHref(linkPrev.getAttribute("href") || "", pageUrl);
+        }
+        if (!nextUrl) {
+            var linkNext = doc.querySelector("head link[rel='next'][href], link[rel='next'][href]");
+            if (linkNext) nextUrl = resolveHref(linkNext.getAttribute("href") || "", pageUrl);
+        }
         var links = doc.querySelectorAll("a[href]");
         for (var l = 0; l < links.length; l++) {
             var a = links[l];
@@ -842,11 +897,91 @@
             var rawHref = a.getAttribute("href") || a.href || "";
             var href = resolveHref(rawHref, pageUrl);
             if (!href) continue;
-            if (!prevUrl && (txt.indexOf("上一章") >= 0 || txt.indexOf("上一页") >= 0 || txt.indexOf("前章") >= 0 || txt.indexOf("chương trước") >= 0 || txt === "prev")) {
+            if (!prevUrl && (txt.indexOf("上一章") >= 0 || txt.indexOf("上一页") >= 0 || txt.indexOf("前章") >= 0 || txt.indexOf("上一节") >= 0 || txt.indexOf("上一回") >= 0 || txt.indexOf("chương trước") >= 0 || txt === "prev")) {
                 prevUrl = href;
             }
-            if (!nextUrl && (txt.indexOf("下一章") >= 0 || txt.indexOf("下一页") >= 0 || txt.indexOf("下章") >= 0 || txt.indexOf("chương sau") >= 0 || txt === "next")) {
+            if (!nextUrl && (txt.indexOf("下一章") >= 0 || txt.indexOf("下一页") >= 0 || txt.indexOf("下章") >= 0 || txt.indexOf("下一节") >= 0 || txt.indexOf("下一回") >= 0 || txt.indexOf("chương sau") >= 0 || txt === "next")) {
                 nextUrl = href;
+            }
+        }
+
+        // Qidian mobile omits 上一章 from DOM; extract prev/next chapter IDs from SSR chapterInfo JSON
+        if ((!prevUrl || !nextUrl) && pageUrl) {
+            var qdMatch = pageUrl.match(/^(https?:\/\/[^\/]*qidian\.com)\/chapter\/(\d+)\/(\d+)/i);
+            if (qdMatch) {
+                var qdOrigin = qdMatch[1];
+                var qdBookId = qdMatch[2];
+                var qdPrevId = 0;
+                var qdNextId = 0;
+                try {
+                    var ssrEl = doc.getElementById("vite-plugin-ssr_pageContext");
+                    if (ssrEl && ssrEl.textContent) {
+                        var ssrObj = JSON.parse(ssrEl.textContent);
+                        var chInfo = ssrObj && ssrObj.pageContext && ssrObj.pageContext.pageProps &&
+                            ssrObj.pageContext.pageProps.pageData && ssrObj.pageContext.pageProps.pageData.chapterInfo;
+                        if (chInfo) {
+                            qdPrevId = Number(chInfo.prev) || 0;
+                            qdNextId = Number(chInfo.next) || 0;
+                        }
+                    }
+                } catch (_) {}
+                if (qdPrevId <= 0 || qdNextId <= 0) {
+                    var htmlSrc = "";
+                    try {
+                        var ssrEl2 = doc.getElementById("vite-plugin-ssr_pageContext");
+                        htmlSrc = (ssrEl2 && ssrEl2.textContent) ? ssrEl2.textContent : (doc.documentElement ? doc.documentElement.innerHTML : "");
+                    } catch (_) {}
+                    var infoMatch = htmlSrc ? htmlSrc.match(/"chapterInfo"\s*:\s*\{[\s\S]{0,1200}/) : null;
+                    var searchBlob = infoMatch ? infoMatch[0] : htmlSrc;
+                    if (qdPrevId <= 0 && searchBlob) {
+                        var pm = searchBlob.match(/"prev"\s*:\s*(\d+)/);
+                        if (pm) qdPrevId = Number(pm[1]) || 0;
+                    }
+                    if (qdNextId <= 0 && searchBlob) {
+                        var nm = searchBlob.match(/"next"\s*:\s*(\d+)/);
+                        if (nm) qdNextId = Number(nm[1]) || 0;
+                    }
+                }
+                if (!prevUrl && qdPrevId > 0) {
+                    prevUrl = qdOrigin + "/chapter/" + qdBookId + "/" + qdPrevId + "/";
+                }
+                if (!nextUrl && qdNextId > 0) {
+                    nextUrl = qdOrigin + "/chapter/" + qdBookId + "/" + qdNextId + "/";
+                }
+            }
+        }
+
+        // Qidian SSR fallback: recover original Chinese title/paragraphs if Vue hydration recreated DOM text nodes
+        var ssrChapterInfo = null;
+        try {
+            var ssrNode = doc.getElementById("vite-plugin-ssr_pageContext");
+            if (ssrNode && ssrNode.textContent) {
+                var parsedSsr = JSON.parse(ssrNode.textContent);
+                ssrChapterInfo = parsedSsr && parsedSsr.pageContext && parsedSsr.pageContext.pageProps &&
+                    parsedSsr.pageContext.pageProps.pageData && parsedSsr.pageContext.pageProps.pageData.chapterInfo;
+            }
+        } catch (_) {}
+        if (ssrChapterInfo) {
+            if (!hasCjk(titleOrig) && typeof ssrChapterInfo.chapterName === "string" && hasCjk(ssrChapterInfo.chapterName)) {
+                titleOrig = ssrChapterInfo.chapterName.replace(/\s+/g, " ").trim();
+            }
+            var hasAnyCjkPara = false;
+            for (var pIdx = 0; pIdx < origParagraphs.length; pIdx++) {
+                if (hasCjk(origParagraphs[pIdx])) {
+                    hasAnyCjkPara = true;
+                    break;
+                }
+            }
+            if (!hasAnyCjkPara && typeof ssrChapterInfo.content === "string" && hasCjk(ssrChapterInfo.content)) {
+                var ssrParts = ssrChapterInfo.content.split(/<\/?p[^>]*>|<br\s*\/?>/i);
+                var recovered = [];
+                for (var sp = 0; sp < ssrParts.length; sp++) {
+                    var cleanPart = ssrParts[sp].replace(/<[^>]+>/g, "").replace(/[\u3000\u00A0\s]+/g, " ").trim();
+                    if (cleanPart.length > 0) recovered.push(cleanPart);
+                }
+                if (recovered.length > 0) {
+                    origParagraphs = recovered;
+                }
             }
         }
 
@@ -921,6 +1056,10 @@
         },
         extractArticle: function () {
             return extractArticle();
+        },
+        getChapterNav: function () {
+            var a = extractArticle();
+            return { prevUrl: a.prevUrl || "", nextUrl: a.nextUrl || "" };
         },
         extractFromHtml: function (htmlString, url) {
             return extractFromHtml(htmlString, url);

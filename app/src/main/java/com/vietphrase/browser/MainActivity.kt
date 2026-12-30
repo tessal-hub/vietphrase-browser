@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,12 +56,15 @@ import com.vietphrase.browser.browser.ReaderTheme
 import com.vietphrase.browser.browser.ResolvedSelection
 import com.vietphrase.browser.browser.SelectionNameResolver
 import com.vietphrase.browser.browser.SiteRuleRegistry
+import com.vietphrase.browser.browser.SiteRulesUpdater
 import com.vietphrase.browser.browser.TabManager
 import com.vietphrase.browser.browser.WebViewConvertBridge
 import com.vietphrase.browser.data.BookmarkItem
 import com.vietphrase.browser.data.BrowserRepository
 import com.vietphrase.browser.data.GlobalOverrideEntry
 import com.vietphrase.browser.data.HistoryItem
+import com.vietphrase.browser.data.ReadingStats
+import com.vietphrase.browser.data.ReadingStatsStore
 import com.vietphrase.browser.data.StoryNameEntry
 import com.vietphrase.browser.data.StoryProfile
 import com.vietphrase.browser.data.WebDavConfig
@@ -92,8 +96,11 @@ import com.vietphrase.browser.engine.LockedTextResult
 import com.vietphrase.browser.engine.NativeVietPhraseEngine
 import com.vietphrase.browser.engine.PinyinHelper
 import com.vietphrase.browser.engine.RemoteAiPolisher
+import com.vietphrase.browser.engine.ReverseDictionary
 import com.vietphrase.browser.engine.TestCaseResult
 import com.vietphrase.browser.engine.ThermalGuard
+import com.vietphrase.browser.engine.UpdateInfo
+import com.vietphrase.browser.engine.UpdateManager
 import com.vietphrase.browser.service.TtsPronunciationStore
 import androidx.lifecycle.ViewModelProvider
 import java.io.File
@@ -105,8 +112,12 @@ import com.vietphrase.browser.ui.BrowserScreen
 import com.vietphrase.browser.ui.LibrarySheet
 import com.vietphrase.browser.ui.PendingNavigation
 import com.vietphrase.browser.ui.ReaderScreen
+import com.vietphrase.browser.ui.TocDialog
+import com.vietphrase.browser.ui.UpdateDialog
 import com.vietphrase.browser.ui.WorkbenchScreen
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -119,7 +130,18 @@ class MainActivity : ComponentActivity() {
     private val repo by lazy { BrowserRepository(applicationContext) }
     private val vm by lazy { ViewModelProvider(this)[BrowserViewModel::class.java] }
 
+    override fun onPause() {
+        vm.flushSessionSync()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        vm.flushSessionSync()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        vm.flushSessionSync()
         localLlama.unloadModel()
         super.onDestroy()
     }
@@ -222,9 +244,9 @@ class MainActivity : ComponentActivity() {
 
                 fun polishCacheNamespace(cfg: AiPolishConfig): String =
                     if (cfg.provider == com.vietphrase.browser.engine.AiProvider.LOCAL_OFFLINE) {
-                        "local_v3:${File(cfg.localModelPath).name}|${cfg.genrePreset.id}"
+                        "local_v4:${File(cfg.localModelPath).name}|${cfg.genrePreset.id}"
                     } else {
-                        "${cfg.provider.name}|${cfg.model}|${cfg.genrePreset.id}"
+                        "remote_v2:${cfg.provider.name}|${cfg.model}|${cfg.genrePreset.id}"
                     }
 
                 var pendingSelectionViParagraph by remember { mutableStateOf("") }
@@ -255,16 +277,15 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Reader Mode & Background TTS state
-                val readerPrefs = remember { getSharedPreferences("vp_reader_prefs", MODE_PRIVATE) }
+                // Reader Mode & Background TTS state (preferences persisted in BrowserViewModel -> vp_reader_prefs)
                 var readerArticle by remember { mutableStateOf<ReaderArticle?>(null) }
-                var readerTheme by remember { mutableStateOf(ReaderTheme.SEPIA) }
-                var readerFontSize by remember { mutableIntStateOf(18) }
-                var readerUseSerif by remember { mutableStateOf(true) }
-                var readerBilingual by remember { mutableStateOf(false) }
-                var readerShowPinyin by remember { mutableStateOf(readerPrefs.getBoolean("show_pinyin", false)) }
+                var readerInitialScrollIndex by remember { mutableIntStateOf(0) }
+                var pendingAutoReaderUrl by remember { mutableStateOf<String?>(null) }
+                var pendingAutoReaderScrollIndex by remember { mutableIntStateOf(0) }
+                var readerScrollSaveJob by remember { mutableStateOf<Job?>(null) }
+                var hasAttemptedSessionRestore by remember { mutableStateOf(false) }
+                var lastWebViewUrl by remember { mutableStateOf("") }
                 var readerBarsVisible by remember { mutableStateOf(true) }
-                var volumeScrollEnabled by remember { mutableStateOf(true) }
                 var volumeScrollSeq by remember { mutableIntStateOf(0) }
                 var volumeScrollDir by remember { mutableIntStateOf(1) }
                 var readerUseAi by remember { mutableStateOf(false) }
@@ -282,15 +303,15 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(
                     readerArticle != null,
                     readerBarsVisible,
-                    readerTheme,
+                    vm.readerTheme,
                     showLibrary,
                     showLab,
-                    volumeScrollEnabled,
+                    vm.volumeScrollEnabled,
                     ttsState.isPlaying
                 ) {
-                    val lightBars = (readerArticle != null && !showLibrary && !showLab && readerTheme.isLight)
+                    val lightBars = (readerArticle != null && !showLibrary && !showLab && vm.readerTheme.isLight)
                     setImmersiveReaderWindow(readerArticle != null, readerBarsVisible, lightBars)
-                    interceptVolumeKeys = (readerArticle != null && volumeScrollEnabled && !ttsState.isPlaying && !showLibrary && !showLab)
+                    interceptVolumeKeys = (readerArticle != null && vm.volumeScrollEnabled && !ttsState.isPlaying && !showLibrary && !showLab)
                 }
                 LaunchedEffect(Unit) {
                     onVolumeKeyStep = { dir ->
@@ -331,8 +352,13 @@ class MainActivity : ComponentActivity() {
                 var storyNamesMap by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
                 var bookmarks by remember { mutableStateOf<List<BookmarkItem>>(emptyList()) }
                 var history by remember { mutableStateOf<List<HistoryItem>>(emptyList()) }
+                var offlineChapters by remember { mutableStateOf<List<com.vietphrase.browser.browser.OfflineChapter>>(emptyList()) }
+                var offlineBytes by remember { mutableLongStateOf(0L) }
+                var readingStats by remember { mutableStateOf<com.vietphrase.browser.data.ReadingStats?>(null) }
+                var reverseIndex by remember { mutableStateOf<com.vietphrase.browser.engine.ReverseDictionary.Index?>(null) }
                 var pendingSelection by remember { mutableStateOf<ResolvedSelection?>(null) }
                 var pendingTokenChips by remember { mutableStateOf<List<AlignedSpan>>(emptyList()) }
+                val suppressedAutoAddPrefixes = remember { mutableSetOf<String>() }
 
                 var bootstrap by remember { mutableStateOf<BootstrapReport?>(null) }
                 var tests by remember { mutableStateOf<List<TestCaseResult>>(emptyList()) }
@@ -363,12 +389,23 @@ class MainActivity : ComponentActivity() {
                 }
 
                 // Merge global overrides underneath storyNames (storyNames always wins on conflicts!)
+                // Also normalize Traditional -> Simplified variants so Traditional sites always match saved overrides.
                 suspend fun applyProfileAndOverridesToEngine(profile: StoryProfile?) {
                     activeProfile = profile
                     val globals = repo.getGlobalOverrides()
                     globalOverrides = globals
                     val merged = LinkedHashMap<String, String>()
-                    for (g in globals) merged[g.zhKey] = g.viValue
+                    fun putWithSimplifiedVariant(zhRaw: String, viRaw: String) {
+                        val zh = zhRaw.trim()
+                        val vi = viRaw.trim()
+                        if (zh.isEmpty() || vi.isEmpty()) return
+                        merged[zh] = vi
+                        val simp = runCatching { engine.toSimplified(zh).trim() }.getOrDefault(zh)
+                        if (simp.isNotEmpty() && simp != zh) {
+                            merged[simp] = vi
+                        }
+                    }
+                    for (g in globals) putWithSimplifiedVariant(g.zhKey, g.viValue)
 
                     if (profile == null) {
                         activeNameEntries = emptyList()
@@ -385,10 +422,11 @@ class MainActivity : ComponentActivity() {
                         val storyOnly = LinkedHashMap<String, String>(entries.size)
                         for (e in entries) {
                             storyOnly[e.zhKey] = e.viValue
-                            merged[e.zhKey] = e.viValue
+                            putWithSimplifiedVariant(e.zhKey, e.viValue)
                         }
                         activeNameEntries = entries
                         storyNamesMap = storyOnly
+                        vm.updateActiveProfileId(profile.id)
                         updateActiveTabState {
                             it.copy(
                                 activeStoryTitle = profile.title,
@@ -419,19 +457,106 @@ class MainActivity : ComponentActivity() {
                     globalOverrides = repo.getGlobalOverrides()
                     bookmarks = repo.getBookmarks()
                     history = repo.getHistory()
+                    readingStats = repo.getReadingStats()
+                }
+
+                suspend fun ensureProfileAndOverridesLoadedForUrl(
+                    url: String,
+                    rawTitle: String = "",
+                    autoTrack: Boolean = false,
+                    fromReader: Boolean = false
+                ): StoryProfile? {
+                    if (url.isBlank() || BrowserUiState.isHomeUrl(url) || url.startsWith("about:")) {
+                        return activeProfile
+                    }
+                    var matched = repo.findMatchingProfile(url)
+                    val prefixKey = BrowserRepository.deriveUrlPrefix(url)
+                    val cleanBookTitle = if (rawTitle.isNotBlank()) {
+                        withContext(Dispatchers.Default) {
+                            BrowserRepository.extractCleanBookTitle(url, rawTitle) { zh ->
+                                if (bootstrap?.loaded == true) engine.convertSingle(zh, currentModeFlags()) else zh
+                            }
+                        }
+                    } else ""
+
+                    if (matched == null && autoTrack &&
+                        !suppressedAutoAddPrefixes.contains(prefixKey) &&
+                        BrowserRepository.isAutoTrackableStoryUrl(url, rawTitle, fromReader = fromReader)
+                    ) {
+                        matched = repo.getOrCreateProfileForUrl(
+                            url = url,
+                            pageTitle = rawTitle,
+                            preferredBookTitle = cleanBookTitle
+                        )
+                    } else if (matched != null && cleanBookTitle.isNotBlank()) {
+                        val fallbackTitle = BrowserRepository.friendlyTitleForUrl(url)
+                        if (cleanBookTitle != fallbackTitle &&
+                            !BrowserRepository.looksLikeChapterTitle(cleanBookTitle) &&
+                            (matched.title.equals(fallbackTitle, ignoreCase = true) ||
+                                BrowserRepository.looksLikeChapterTitle(matched.title) ||
+                                matched.title.startsWith("http", ignoreCase = true))
+                        ) {
+                            matched = repo.getOrCreateProfileForUrl(
+                                url = url,
+                                pageTitle = rawTitle,
+                                preferredBookTitle = cleanBookTitle
+                            )
+                        }
+                    }
+
+                    val stats = runCatching { engine.getStats() }.getOrNull()
+                    val expectedMin = globalOverrides.size + (matched?.nameCount ?: 0)
+                    val engineNeedsSync = (matched?.id != activeProfile?.id) ||
+                        (stats != null && stats.storyNameEntries == 0L && expectedMin > 0)
+                    if (engineNeedsSync) {
+                        applyProfileAndOverridesToEngine(matched)
+                    }
+                    return matched
+                }
+
+                suspend fun deleteStoryProfile(profile: StoryProfile) {
+                    suppressedAutoAddPrefixes.add(profile.urlPrefix)
+                    if (profile.lastUrl.isNotBlank()) {
+                        suppressedAutoAddPrefixes.add(BrowserRepository.deriveUrlPrefix(profile.lastUrl))
+                    }
+                    repo.deleteProfile(profile.id)
+                    if (activeProfile?.id == profile.id) {
+                        applyProfileAndOverridesToEngine(null)
+                        vm.updateActiveProfileId(-1L)
+                    }
+                    refreshLibraryLists()
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Đã xóa \"${profile.title}\" khỏi tủ truyện",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
 
                 fun syncPageWithDb(url: String, title: String) {
-                    if (url.isBlank() || url.startsWith("about:")) return
+                    if (url.isBlank() || BrowserUiState.isHomeUrl(url) || url.startsWith("about:")) return
+                    lastWebViewUrl = url
                     scope.launch {
                         if (title.isNotBlank()) {
                             repo.recordHistory(url, title)
                         }
                         val bm = repo.isBookmarked(url)
-                        val matched = repo.findMatchingProfile(url)
+                        val inReaderForUrl = readerArticle?.pageUrl == url || pendingAutoReaderUrl == url
+                        val matched = ensureProfileAndOverridesLoadedForUrl(
+                            url = url,
+                            rawTitle = title,
+                            autoTrack = true,
+                            fromReader = inReaderForUrl
+                        )
                         updateActiveTabState { it.copy(isBookmarked = bm) }
-                        if (matched?.id != activeProfile?.id) {
-                            applyProfileAndOverridesToEngine(matched)
+                        vm.saveWebNavigation(
+                            url = url,
+                            title = title,
+                            activeProfileId = matched?.id ?: -1L,
+                            keepInReader = inReaderForUrl
+                        )
+                        if (matched != null) {
+                            val scrollArg = if (matched.lastUrl != url) 0 else -1
+                            repo.updateReadingProgress(matched.id, url, title, scrollArg, inReaderForUrl)
                         }
                         refreshLibraryLists()
                     }
@@ -455,8 +580,17 @@ class MainActivity : ComponentActivity() {
                     fallbackTitleVi: String,
                     origList: List<String>,
                     prevUrl: String,
-                    nextUrl: String
+                    nextUrl: String,
+                    initialScrollIndex: Int = 0
                 ): ReaderArticle {
+                    // Always load (or auto-create) matching StoryNames + GlobalOverrides BEFORE converting paragraphs
+                    val matchedProfile = ensureProfileAndOverridesLoadedForUrl(
+                        url = url,
+                        rawTitle = titleOrig.ifBlank { fallbackTitleVi },
+                        autoTrack = true,
+                        fromReader = true
+                    )
+
                     val cleanOrig = withContext(Dispatchers.Default) {
                         com.vietphrase.browser.browser.ReaderTextCleaner.filterJunkParagraphs(origList) {
                             engine.toSimplified(it)
@@ -477,9 +611,32 @@ class MainActivity : ComponentActivity() {
                     polishStatus = if (cachedParas != null) "Đã nạp bản AI từ cache (${cached.bindingsCount} Name)" else ""
                     readerUseAi = cachedParas != null
 
-                    val profile = repo.findMatchingProfile(url)
-                    if (profile != null) {
-                        repo.updateReadingProgress(profile.id, url, titleVi, 0, true)
+                    val clampedScroll = initialScrollIndex.coerceAtLeast(0)
+                    readerInitialScrollIndex = clampedScroll
+
+                    if (url.isNotBlank() && !BrowserUiState.isHomeUrl(url) && !url.startsWith("about:")) {
+                        repo.recordHistory(url, titleVi)
+                        val bm = repo.isBookmarked(url)
+                        updateActiveTabState {
+                            it.copy(
+                                currentUrl = url,
+                                urlInput = url,
+                                pageTitle = titleVi.ifBlank { it.pageTitle },
+                                isBookmarked = bm
+                            )
+                        }
+                        vm.saveReaderSession(
+                            url = url,
+                            title = titleVi,
+                            scrollIndex = clampedScroll,
+                            activeProfileId = matchedProfile?.id ?: -1L,
+                            inReader = true,
+                            synchronous = true
+                        )
+                        if (matchedProfile != null) {
+                            repo.updateReadingProgress(matchedProfile.id, url, titleVi, clampedScroll, true)
+                        }
+                        refreshLibraryLists()
                     }
 
                     return ReaderArticle(
@@ -494,6 +651,37 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                fun closeReaderMode() {
+                    readerScrollSaveJob?.cancel()
+                    val art = readerArticle
+                    readerArticle = null
+                    pendingAutoReaderUrl = null
+                    pendingAutoReaderScrollIndex = 0
+                    if (art != null) {
+                        val savedIdx = vm.currentLiveSession().lastReaderScrollIndex
+                        vm.saveReaderSession(
+                            url = art.pageUrl,
+                            title = art.titleVi,
+                            scrollIndex = savedIdx,
+                            activeProfileId = activeProfile?.id ?: -1L,
+                            inReader = false,
+                            synchronous = true
+                        )
+                        scope.launch {
+                            val profile = activeProfile ?: repo.findMatchingProfile(art.pageUrl)
+                            if (profile != null) {
+                                repo.updateReadingProgress(profile.id, art.pageUrl, art.titleVi, savedIdx, false)
+                            }
+                        }
+                        if (art.pageUrl.isNotBlank() &&
+                            !BrowserUiState.isHomeUrl(art.pageUrl) &&
+                            art.pageUrl != lastWebViewUrl
+                        ) {
+                            pendingNav = PendingNavigation(url = art.pageUrl)
+                        }
+                    }
+                }
+
                 fun openReaderFromEvalJson(rawJson: String) {
                     val obj = try {
                         val trimmed = rawJson.trim()
@@ -504,6 +692,8 @@ class MainActivity : ComponentActivity() {
                         null
                     }
                     if (obj == null) {
+                        pendingAutoReaderUrl = null
+                        pendingAutoReaderScrollIndex = 0
                         Toast.makeText(this@MainActivity, "Không bóc được nội dung trang này", Toast.LENGTH_SHORT).show()
                         return
                     }
@@ -517,10 +707,17 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     if (origList.isEmpty()) {
+                        pendingAutoReaderUrl = null
+                        pendingAutoReaderScrollIndex = 0
                         Toast.makeText(this@MainActivity, "Trang không có đoạn văn để đọc", Toast.LENGTH_SHORT).show()
                         return
                     }
                     val pageUrl = obj.optString("pageUrl", browserState.currentUrl)
+                    val restoreIdx = if (pendingAutoReaderUrl != null) {
+                        pendingAutoReaderScrollIndex
+                    } else 0
+                    pendingAutoReaderUrl = null
+                    pendingAutoReaderScrollIndex = 0
                     scope.launch {
                         readerBarsVisible = true
                         readerArticle = buildReaderArticle(
@@ -529,7 +726,8 @@ class MainActivity : ComponentActivity() {
                             fallbackTitleVi = obj.optString("titleVi", ""),
                             origList = origList,
                             prevUrl = obj.optString("prevUrl", ""),
-                            nextUrl = obj.optString("nextUrl", "")
+                            nextUrl = obj.optString("nextUrl", ""),
+                            initialScrollIndex = restoreIdx
                         )
                     }
                 }
@@ -611,6 +809,8 @@ class MainActivity : ComponentActivity() {
                             Toast.makeText(this@MainActivity, "Tải qua trình duyệt...", Toast.LENGTH_SHORT).show()
                             TtsPlaybackService.stopPlayback(this@MainActivity)
                             readerArticle = null
+                            pendingAutoReaderUrl = targetUrl
+                            pendingAutoReaderScrollIndex = 0
                             pendingNav = PendingNavigation(url = targetUrl, openReaderAfter = true)
                         }
                     }
@@ -670,11 +870,11 @@ class MainActivity : ComponentActivity() {
                                 chunkSize = 1,
                                 cancelFlag = polishCancelFlag,
                                 thermalLevelProvider = { ThermalGuard.currentLevel(applicationContext) },
-                                onThermalNotice = { notice -> polishStatus = notice }
-                            ) { updated, done, total, bindings ->
+                                onThermalNotice = { notice -> polishStatus = notice },
+                                onProgressStatus = { status -> polishStatus = status }
+                            ) { updated, _, _, _ ->
                                 readerArticle = (readerArticle ?: art).copy(polishedParagraphs = updated)
                                 readerUseAi = true
-                                polishStatus = "Dịch offline ($modelName): đoạn $done/$total ($bindings Name neo)"
                             }
                         } else {
                             val polisher = RemoteAiPolisher(aiConfig)
@@ -684,11 +884,12 @@ class MainActivity : ComponentActivity() {
                                 fallbackVpParagraphs = art.vpParagraphs,
                                 preset = preset,
                                 storyNamesHint = hintNames,
-                                chunkSize = 5
-                            ) { updated, done, total, bindings ->
+                                chunkSize = 8,
+                                cancelFlag = polishCancelFlag,
+                                onProgressStatus = { status -> polishStatus = status }
+                            ) { updated, _, _, _ ->
                                 readerArticle = (readerArticle ?: art).copy(polishedParagraphs = updated)
                                 readerUseAi = true
-                                polishStatus = "Đang làm mượt AI: cụm $done/$total ($bindings Name khóa)..."
                             }
                         }
 
@@ -696,8 +897,11 @@ class MainActivity : ComponentActivity() {
                         if (summary.usedAiChunks > 0) {
                             if (summary.usedAiChunks == summary.totalChunks) {
                                 repo.putCachedPolish(cacheKey, summary.paragraphs, summary.totalBindings)
+                                val speedSuffix = if (isLocal && summary.avgTokensPerSec > 0.0) {
+                                    " · ${"%.1f".format(summary.avgTokensPerSec)} tok/s"
+                                } else ""
                                 polishStatus = if (isLocal) {
-                                    "Hoàn tất Offline ($modelName · ${summary.totalBindings} Name · đã lưu cache)"
+                                    "Hoàn tất Offline ($modelName$speedSuffix · ${summary.totalBindings} Name · đã lưu cache)"
                                 } else {
                                     "Hoàn tất AI (${preset.label} · ${summary.totalBindings} Name khóa · đã lưu cache)"
                                 }
@@ -722,9 +926,30 @@ class MainActivity : ComponentActivity() {
                             refreshLibraryLists()
                             Toast.makeText(this@MainActivity, "Đã lưu sửa chung: $zh = $vi", Toast.LENGTH_SHORT).show()
                         } else {
-                            val profile = activeProfile
-                                ?: repo.getOrCreateProfileForUrl(browserState.currentUrl, browserState.pageTitle)
+                            val effectiveUrl = readerArticle?.pageUrl?.takeIf {
+                                it.isNotBlank() && !BrowserUiState.isHomeUrl(it) && !it.startsWith("about:")
+                            } ?: browserState.currentUrl.takeIf {
+                                it.isNotBlank() && !BrowserUiState.isHomeUrl(it) && !it.startsWith("about:")
+                            } ?: ""
+                            val effectiveTitle = readerArticle?.titleVi?.takeIf { it.isNotBlank() }
+                                ?: browserState.pageTitle.takeIf { it.isNotBlank() }
+                                ?: ""
+                            val profile = when {
+                                effectiveUrl.isNotBlank() ->
+                                    repo.getOrCreateProfileForUrl(effectiveUrl, effectiveTitle)
+                                activeProfile != null -> activeProfile!!
+                                else -> {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Hãy mở một trang truyện hoặc chọn 'Mọi truyện'",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    return@launch
+                                }
+                            }
                             repo.upsertStoryName(profile.id, zh, vi)
+                            vm.updateActiveProfileId(profile.id)
+                            vm.flushSessionSync()
                             applyProfileAndOverridesToEngine(profile)
                             refreshLibraryLists()
                             Toast.makeText(this@MainActivity, "Đã lưu Name: $zh = $vi", Toast.LENGTH_SHORT).show()
@@ -763,6 +988,51 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                fun restoreSavedSession(saved: ReadingSessionState) {
+                    if (!saved.hasRestorableUrl) return
+                    scope.launch {
+                        if (saved.lastInReader) {
+                            val isLocalAsset = saved.lastUrl.startsWith("https://appassets.androidplatform.net/")
+                            val fetched = if (!isLocalAsset) {
+                                ChapterPreloader.fetchAndExtract(applicationContext, saved.lastUrl)
+                            } else null
+                            if (fetched != null) {
+                                pendingAutoReaderUrl = null
+                                pendingAutoReaderScrollIndex = 0
+                                readerBarsVisible = true
+                                readerArticle = buildReaderArticle(
+                                    url = fetched.url,
+                                    titleOrig = fetched.titleOrig,
+                                    fallbackTitleVi = saved.lastTitle,
+                                    origList = fetched.origParagraphs,
+                                    prevUrl = fetched.prevUrl,
+                                    nextUrl = fetched.nextUrl,
+                                    initialScrollIndex = saved.lastReaderScrollIndex
+                                )
+                                pendingNav = PendingNavigation(
+                                    url = saved.lastUrl,
+                                    restoreScrollY = saved.lastScrollY,
+                                    openReaderAfter = false
+                                )
+                            } else {
+                                pendingAutoReaderUrl = saved.lastUrl
+                                pendingAutoReaderScrollIndex = saved.lastReaderScrollIndex
+                                pendingNav = PendingNavigation(
+                                    url = saved.lastUrl,
+                                    restoreScrollY = saved.lastScrollY,
+                                    openReaderAfter = true
+                                )
+                            }
+                        } else {
+                            pendingNav = PendingNavigation(
+                                url = saved.lastUrl,
+                                restoreScrollY = saved.lastScrollY,
+                                openReaderAfter = false
+                            )
+                        }
+                    }
+                }
+
                 fun initEngine(forceRecompile: Boolean) {
                     scope.launch {
                         bootMessage = "Đang chuẩn bị bộ từ điển FULL..."
@@ -789,20 +1059,35 @@ class MainActivity : ComponentActivity() {
                             val bench = withContext(Dispatchers.Default) {
                                 EngineSelfTest.runBenchmark3000(engine)
                             }
-                            val initialProfile = repo.findMatchingProfile(BrowserUiState.DEMO_URL)
+                            // EngineSelfTest.runAll resets storyNames to defaultStoryNames;
+                            // reload GlobalOverrides + restored StoryProfile BEFORE exposing engineReady / restoring page!
+                            val saved = vm.loadSavedSession()
+                            val restoredProfile = when {
+                                forceRecompile && activeProfile != null -> activeProfile
+                                saved.hasRestorableUrl ->
+                                    repo.findMatchingProfile(saved.lastUrl)
+                                        ?: saved.lastActiveProfileId.takeIf { it > 0L }?.let { repo.getProfileById(it) }
+                                saved.lastActiveProfileId > 0L ->
+                                    repo.getProfileById(saved.lastActiveProfileId)
+                                else ->
+                                    repo.findMatchingProfile(BrowserUiState.DEMO_URL)
+                            }
+                            applyProfileAndOverridesToEngine(restoredProfile)
+                            refreshLibraryLists()
                             bootstrap = report.copy(stats = engine.getStats())
                             tests = testResults
                             benchmark = bench
-                            applyProfileAndOverridesToEngine(initialProfile)
-                            refreshLibraryLists()
                             val st = engine.getStats()
                             Log.i(
                                 "VP2SelfTest",
-                                "BOOT loaded=true recompiled=${report.recompiled} compileMs=${report.compileMs} mmapLoadMs=${report.mmapLoadMs} vpEntries=${st.vpEntries} gnEntries=${st.globalNameEntries} paEntries=${st.phienAmEntries} t2sEntries=${st.t2sEntries} lnRules=${st.luatNhanRules} totalMmapBytes=${st.totalMmapBytes} adblockRules=${adBlockEngine.ruleCount} globalOverrides=${globalOverrides.size}"
+                                "BOOT loaded=true recompiled=${report.recompiled} compileMs=${report.compileMs} mmapLoadMs=${report.mmapLoadMs} vpEntries=${st.vpEntries} gnEntries=${st.globalNameEntries} paEntries=${st.phienAmEntries} t2sEntries=${st.t2sEntries} lnRules=${st.luatNhanRules} totalMmapBytes=${st.totalMmapBytes} adblockRules=${adBlockEngine.ruleCount} globalOverrides=${globalOverrides.size} storyNames=${st.storyNameEntries} restoreUrl=${saved.lastUrl}"
                             )
                             refreshPlayground(playgroundInput)
                             if (autoStressTest) {
                                 runStressTest50k()
+                            } else if (!hasAttemptedSessionRestore && !forceRecompile && saved.hasRestorableUrl && initialLibTab < 0) {
+                                hasAttemptedSessionRestore = true
+                                restoreSavedSession(saved)
                             }
                         } else {
                             bootstrap = report
@@ -836,9 +1121,8 @@ class MainActivity : ComponentActivity() {
                         } else {
                             dictSourceLabel = summary.sourceName
                             importStatusMessage = "Đã nạp ${summary.importedLayers.joinToString(", ")} (${summary.elapsedMs} ms)"
+                            applyProfileAndOverridesToEngine(activeProfile)
                             bootstrap = bootstrap?.copy(stats = engine.getStats(), sourceLabel = dictSourceLabel)
-                            storyNamesRevision++
-                            refreshPlayground(playgroundInput)
                             Toast.makeText(this@MainActivity, "Import thành công!", Toast.LENGTH_SHORT).show()
                         }
                     }
@@ -868,9 +1152,8 @@ class MainActivity : ComponentActivity() {
                         } else {
                             dictSourceLabel = DictionaryBootstrap.getSourceLabel(this@MainActivity)
                             importStatusMessage = "Đã cập nhật ${summary.importedLayers.joinToString()} (${summary.elapsedMs} ms)"
+                            applyProfileAndOverridesToEngine(activeProfile)
                             bootstrap = bootstrap?.copy(stats = engine.getStats(), sourceLabel = dictSourceLabel)
-                            storyNamesRevision++
-                            refreshPlayground(playgroundInput)
                         }
                     }
                 }
@@ -927,10 +1210,251 @@ class MainActivity : ComponentActivity() {
                 var savedBatchChapterCount by remember { mutableIntStateOf(vm.savedBatchChapterCount) }
                 val batchCancelFlag = remember { AtomicBoolean(false) }
                 var siteRuleCount by remember { mutableIntStateOf(siteRuleRegistry.ruleCount) }
+                var siteRulesUpdating by remember { mutableStateOf(false) }
+                var fullPackDownloading by remember { mutableStateOf(false) }
+                val fullPackCancelFlag = remember { AtomicBoolean(false) }
+                var tocChapters by remember { mutableStateOf<List<com.vietphrase.browser.browser.TocChapter>>(emptyList()) }
+                var showToc by remember { mutableStateOf(false) }
                 var isFullPackInstalled by remember { mutableStateOf(DictionaryBootstrap.isFullPackInstalled(applicationContext)) }
                 var ttsPronunciationRules by remember { mutableStateOf(TtsPronunciationStore.loadRules(applicationContext)) }
                 var webDavConfig by remember { mutableStateOf(WebDavSyncManager.loadConfig(applicationContext)) }
                 var webDavStatus by remember { mutableStateOf("") }
+
+                // OTA updates via GitHub Releases
+                val appVersion = remember { UpdateManager.currentVersionName(this@MainActivity) }
+                val isFullFlavor = remember { UpdateManager.isFullFlavor(this@MainActivity) }
+                var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+                var showUpdateDialog by remember { mutableStateOf(false) }
+                var updateChecking by remember { mutableStateOf(false) }
+                var updateStatus by remember { mutableStateOf("") }
+                var updateDownloading by remember { mutableStateOf(false) }
+                var updateProgress by remember { mutableFloatStateOf(0f) }
+                var updateProgressText by remember { mutableStateOf("") }
+                var updateApkFile by remember { mutableStateOf<File?>(null) }
+                val updateCancelFlag = remember { AtomicBoolean(false) }
+
+                val installPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartActivityForResult()
+                ) {
+                    val apk = updateApkFile
+                    if (apk != null && apk.exists() && UpdateManager.canInstallPackages(this@MainActivity)) {
+                        UpdateManager.installApk(this@MainActivity, apk).onFailure {
+                            updateStatus = "Không mở được trình cài đặt: ${it.message}"
+                        }
+                    }
+                }
+
+                fun startInstallUpdate() {
+                    val apk = updateApkFile ?: return
+                    val invalid = UpdateManager.validateDownloadedApk(this@MainActivity, apk)
+                    if (invalid != null) {
+                        updateStatus = invalid
+                        Toast.makeText(this@MainActivity, invalid, Toast.LENGTH_LONG).show()
+                        return
+                    }
+                    if (!UpdateManager.canInstallPackages(this@MainActivity)) {
+                        updateStatus = "Bật \"Cho phép từ nguồn này\" rồi quay lại để cài đặt"
+                        installPermissionLauncher.launch(UpdateManager.installPermissionIntent(this@MainActivity))
+                        return
+                    }
+                    UpdateManager.installApk(this@MainActivity, apk).onFailure {
+                        updateStatus = "Không mở được trình cài đặt: ${it.message}"
+                    }
+                }
+
+                fun startUpdateDownload(info: UpdateInfo) {
+                    if (updateDownloading) return
+                    updateCancelFlag.set(false)
+                    updateDownloading = true
+                    updateProgress = 0f
+                    updateProgressText = "Đang kết nối GitHub Releases..."
+                    updateStatus = ""
+                    updateApkFile = null
+                    scope.launch {
+                        val res = UpdateManager.downloadApk(
+                            context = applicationContext,
+                            info = info,
+                            cancelFlag = updateCancelFlag
+                        ) { done, total ->
+                            scope.launch(Dispatchers.Main) {
+                                updateProgress = if (total > 0) {
+                                    (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                } else 0f
+                                val doneMb = "%.1f".format(done / (1024.0 * 1024.0))
+                                updateProgressText = if (total > 0) {
+                                    "Đang tải $doneMb / ${"%.1f".format(total / (1024.0 * 1024.0))} MB"
+                                } else {
+                                    "Đang tải $doneMb MB"
+                                }
+                            }
+                        }
+                        updateDownloading = false
+                        res.fold(
+                            onSuccess = { file ->
+                                val invalid = UpdateManager.validateDownloadedApk(this@MainActivity, file)
+                                if (invalid != null) {
+                                    file.delete()
+                                    updateProgressText = ""
+                                    updateStatus = invalid
+                                    Toast.makeText(this@MainActivity, invalid, Toast.LENGTH_LONG).show()
+                                } else {
+                                    updateApkFile = file
+                                    updateProgress = 1f
+                                    updateProgressText = "Đã tải xong ${info.assetName}"
+                                    updateStatus = "Đã tải xong bản v${info.version} — bấm Cài đặt"
+                                    startInstallUpdate()
+                                }
+                            },
+                            onFailure = { err ->
+                                updateProgressText = ""
+                                updateStatus = if (updateCancelFlag.get()) {
+                                    "Đã hủy tải cập nhật"
+                                } else {
+                                    "Lỗi tải cập nhật: ${err.message ?: "không rõ"}"
+                                }
+                            }
+                        )
+                    }
+                }
+
+                fun checkForUpdate(manual: Boolean) {
+                    if (updateChecking || updateDownloading) return
+                    updateChecking = true
+                    if (manual) updateStatus = "Đang kiểm tra GitHub Releases..."
+                    scope.launch {
+                        val res = UpdateManager.checkForUpdate(applicationContext, appVersion)
+                        updateChecking = false
+                        res.fold(
+                            onSuccess = { info ->
+                                if (info != null) {
+                                    if (updateInfo?.version != info.version) {
+                                        updateApkFile = null
+                                        updateProgress = 0f
+                                        updateProgressText = ""
+                                    }
+                                    updateInfo = info
+                                    updateStatus = "Có bản mới v${info.version}"
+                                    showUpdateDialog = true
+                                } else if (manual) {
+                                    updateStatus = "Bạn đang dùng bản mới nhất (v$appVersion)"
+                                }
+                            },
+                            onFailure = { err ->
+                                if (manual) updateStatus = "Không kiểm tra được: ${err.message ?: "lỗi mạng"}"
+                            }
+                        )
+                    }
+                }
+
+                fun openOfflineChapter(ch: com.vietphrase.browser.browser.OfflineChapter) {
+                    val idx = offlineChapters.indexOfFirst { it.url == ch.url }
+                    val prevUrl = if (idx > 0) offlineChapters[idx - 1].url else ""
+                    val nextUrl = if (idx >= 0 && idx < offlineChapters.lastIndex) offlineChapters[idx + 1].url else ""
+                    readerInitialScrollIndex = 0
+                    readerBarsVisible = true
+                    readerArticle = ReaderArticle(
+                        titleOrig = ch.titleOrig,
+                        titleVi = ch.titleVi,
+                        origParagraphs = ch.origParagraphs,
+                        vpParagraphs = ch.vpParagraphs,
+                        prevUrl = prevUrl,
+                        nextUrl = nextUrl,
+                        pageUrl = ch.url
+                    )
+                    showLibrary = false
+                }
+
+                fun openToc() {
+                    val art = readerArticle ?: return
+                    scope.launch {
+                        val list = withContext(Dispatchers.IO) {
+                            ChapterPreloader.fetchToc(
+                                applicationContext,
+                                art.pageUrl,
+                                siteRuleRegistry.matchForUrl(art.pageUrl)
+                            )
+                        }
+                        if (list.isEmpty()) {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "Không tìm thấy mục lục cho trang này",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            tocChapters = list
+                            showToc = true
+                        }
+                    }
+                }
+
+                suspend fun reverseSearch(query: String): List<com.vietphrase.browser.engine.ReverseHit> =
+                    withContext(Dispatchers.IO) {
+                        val idx = reverseIndex ?: run {
+                            val sourcePairs = runCatching {
+                                val f = DictionaryBootstrap.namesSourceFile(applicationContext)
+                                if (f.exists()) {
+                                    ReverseDictionary.parseNamesLines(f.readLines(Charsets.UTF_8))
+                                } else {
+                                    emptyList()
+                                }
+                            }.getOrDefault(emptyList())
+                            val entries = sourcePairs +
+                                globalOverrides.map { it.zhKey to it.viValue } +
+                                activeNameEntries.map { it.zhKey to it.viValue }
+                            ReverseDictionary.buildIndex(entries).also { reverseIndex = it }
+                        }
+                        idx.search(query)
+                    }
+
+                fun updateSiteRulesOnline(manual: Boolean) {
+                    if (siteRulesUpdating) return
+                    siteRulesUpdating = true
+                    scope.launch {
+                        val res = SiteRulesUpdater.updateIfNeeded(
+                            applicationContext,
+                            siteRuleRegistry,
+                            force = manual
+                        )
+                        siteRulesUpdating = false
+                        res.fold(
+                            onSuccess = { updated ->
+                                siteRuleCount = siteRuleRegistry.ruleCount
+                                if (manual) {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        if (updated) "Đã cập nhật Site Rules online (tổng $siteRuleCount)"
+                                        else "Site Rules đã là bản mới nhất ($siteRuleCount)",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            onFailure = { err ->
+                                if (manual) {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Không tải được Site Rules: ${err.message ?: "lỗi mạng"}",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        )
+                    }
+                }
+
+                LaunchedEffect(readerArticle?.pageUrl) {
+                    if (readerArticle != null) {
+                        while (true) {
+                            delay(60_000)
+                            val (todayMinutes, totalMinutes) = withContext(Dispatchers.IO) {
+                                ReadingStatsStore.addMinute(applicationContext)
+                            }
+                            readingStats = (readingStats ?: ReadingStats()).copy(
+                                minutesToday = todayMinutes,
+                                minutesTotal = totalMinutes
+                            )
+                        }
+                    }
+                }
 
                 LaunchedEffect(readerArticle?.pageUrl, activeNameEntries.size) {
                     val art = readerArticle
@@ -953,6 +1477,12 @@ class MainActivity : ComponentActivity() {
                     val pid = activeProfile?.id
                     savedBatchChapterCount = if (pid == null) 0 else withContext(Dispatchers.IO) {
                         BatchChapterDownloader.countSavedChapters(this@MainActivity, pid)
+                    }
+                    offlineChapters = if (pid == null) emptyList() else withContext(Dispatchers.IO) {
+                        BatchChapterDownloader.loadSavedChapters(this@MainActivity, pid)
+                    }
+                    offlineBytes = if (pid == null) 0L else withContext(Dispatchers.IO) {
+                        BatchChapterDownloader.savedChaptersSize(this@MainActivity, pid)
                     }
                 }
 
@@ -1015,7 +1545,7 @@ class MainActivity : ComponentActivity() {
                                     ChapterExporter.writeEpub(
                                         bookTitle = bookTitle,
                                         chapters = chapters,
-                                        includeBilingual = readerBilingual,
+                                        includeBilingual = vm.readerBilingual,
                                         outputStream = out
                                     )
                                 } != null
@@ -1045,7 +1575,7 @@ class MainActivity : ComponentActivity() {
                                     ChapterExporter.writeTxt(
                                         bookTitle = bookTitle,
                                         chapters = chapters,
-                                        includeBilingual = readerBilingual,
+                                        includeBilingual = vm.readerBilingual,
                                         outputStream = out
                                     )
                                 } != null
@@ -1155,8 +1685,18 @@ class MainActivity : ComponentActivity() {
                     initEngine(forceRecompile = false)
                 }
 
+                LaunchedEffect(Unit) {
+                    withContext(Dispatchers.IO) { UpdateManager.cleanupInstalledUpdate(applicationContext) }
+                    if (UpdateManager.shouldAutoCheck(applicationContext)) {
+                        UpdateManager.markAutoChecked(applicationContext)
+                        delay(2_000)
+                        checkForUpdate(manual = false)
+                        updateSiteRulesOnline(manual = false)
+                    }
+                }
+
                 BackHandler(enabled = readerArticle != null && !showLibrary && !showLab && pendingSelection == null) {
-                    readerArticle = null
+                    closeReaderMode()
                 }
                 BackHandler(enabled = showLab) {
                     showLab = false
@@ -1174,8 +1714,11 @@ class MainActivity : ComponentActivity() {
                         onTabStateChange = { tabId, reducer -> updateTabState(tabId, reducer) },
                         onSelectTab = { id ->
                             activeTabId = id
-                            val targetUrl = tabs.firstOrNull { it.id == id }?.uiState?.currentUrl ?: ""
-                            if (targetUrl.isNotBlank()) syncPageWithDb(targetUrl, "")
+                            val targetTab = tabs.firstOrNull { it.id == id }
+                            val targetUrl = targetTab?.uiState?.currentUrl ?: ""
+                            if (targetUrl.isNotBlank() && !BrowserUiState.isHomeUrl(targetUrl)) {
+                                syncPageWithDb(targetUrl, targetTab?.uiState?.pageTitle ?: "")
+                            }
                         },
                         onNewTab = {
                             if (tabs.size < TabManager.MAX_TABS) {
@@ -1205,8 +1748,11 @@ class MainActivity : ComponentActivity() {
                         },
                         onSaveScrollProgress = { url, title, scrollY ->
                             scope.launch {
-                                val p = repo.findMatchingProfile(url) ?: return@launch
-                                repo.updateReadingProgress(p.id, url, title, scrollY, false)
+                                val p = repo.findMatchingProfile(url)
+                                vm.saveWebScrollProgress(url, title, scrollY, p?.id ?: -1L)
+                                if (p != null) {
+                                    repo.updateReadingProgress(p.id, url, title, scrollY, false)
+                                }
                             }
                         },
                         onRequestAddName = { rawJson ->
@@ -1246,31 +1792,49 @@ class MainActivity : ComponentActivity() {
                         onContinueStory = { profile ->
                             scope.launch {
                                 applyProfileAndOverridesToEngine(profile)
+                                if (profile.lastInReader) {
+                                    pendingAutoReaderUrl = profile.lastUrl
+                                    pendingAutoReaderScrollIndex = profile.lastScrollY
+                                } else {
+                                    pendingAutoReaderUrl = null
+                                    pendingAutoReaderScrollIndex = 0
+                                }
                                 pendingNav = PendingNavigation(
                                     url = profile.lastUrl,
-                                    restoreScrollY = profile.lastScrollY,
+                                    restoreScrollY = if (profile.lastInReader) 0 else profile.lastScrollY,
                                     openReaderAfter = profile.lastInReader
                                 )
                             }
                         },
+                        onDeleteProfile = { profile ->
+                            scope.launch { deleteStoryProfile(profile) }
+                        },
                         isActiveScreen = !showLab && !showLibrary && pendingSelection == null && readerArticle == null,
                         bootMessage = bootMessage,
                         bootProgress = bootProgress,
+                        readingStats = readingStats,
                         modifier = Modifier
                             .fillMaxSize()
                             .safeDrawingPadding()
                     )
 
                     readerArticle?.let { article ->
+                        val isArticleBookmarked = bookmarks.any { it.url == article.pageUrl }
                         ReaderScreen(
                             article = article,
-                            theme = readerTheme,
-                            fontSizeSp = readerFontSize,
-                            useSerif = readerUseSerif,
-                            bilingualMode = readerBilingual,
-                            showPinyin = readerShowPinyin,
+                            theme = vm.readerTheme,
+                            fontSizeSp = vm.readerFontSize,
+                            useSerif = vm.readerUseSerif,
+                            bilingualMode = vm.readerBilingual,
+                            showPinyin = vm.readerShowPinyin,
+                            pinyinFontSizeSp = vm.pinyinFontSizeSp,
+                            hanziFontSizeSp = vm.hanziFontSizeSp,
+                            lineSpacing = vm.readerLineSpacing,
+                            keepBarsPinned = vm.readerKeepBarsPinned,
+                            isBookmarked = isArticleBookmarked,
+                            initialScrollIndex = readerInitialScrollIndex,
                             nerCount = nerCandidates.size,
-                            volumeScrollEnabled = volumeScrollEnabled,
+                            volumeScrollEnabled = vm.volumeScrollEnabled,
                             volumeScrollSeq = volumeScrollSeq,
                             volumeScrollDir = volumeScrollDir,
                             useAiPolish = readerUseAi,
@@ -1281,19 +1845,17 @@ class MainActivity : ComponentActivity() {
                             preloadedNextUrl = preloadedNextUrl,
                             barsVisible = readerBarsVisible,
                             onBarsVisibleChange = { readerBarsVisible = it },
-                            onClose = {
-                                scope.launch {
-                                    activeProfile?.let { p ->
-                                        repo.updateReadingProgress(p.id, article.pageUrl, article.titleVi, 0, false)
-                                    }
-                                }
-                                readerArticle = null
-                            },
-                            onCycleTheme = { readerTheme = readerTheme.next() },
-                            onDecreaseFont = { readerFontSize = (readerFontSize - 2).coerceAtLeast(14) },
-                            onIncreaseFont = { readerFontSize = (readerFontSize + 2).coerceAtMost(28) },
-                            onToggleFontFamily = { readerUseSerif = !readerUseSerif },
-                            onToggleBilingual = { readerBilingual = !readerBilingual },
+                            onClose = { closeReaderMode() },
+                            onCycleTheme = { vm.cycleReaderTheme() },
+                            onDecreaseFont = { vm.decreaseReaderFont() },
+                            onIncreaseFont = { vm.increaseReaderFont() },
+                            onDecreasePinyinFont = { vm.decreasePinyinFont() },
+                            onIncreasePinyinFont = { vm.increasePinyinFont() },
+                            onDecreaseHanziFont = { vm.decreaseHanziFont() },
+                            onIncreaseHanziFont = { vm.increaseHanziFont() },
+                            onSelectLineSpacing = { sp -> vm.setLineSpacing(sp) },
+                            onToggleFontFamily = { vm.toggleSerif() },
+                            onToggleBilingual = { vm.toggleBilingual() },
                             onTogglePinyin = {
                                 if (!PinyinHelper.isSupported) {
                                     Toast.makeText(
@@ -1302,11 +1864,38 @@ class MainActivity : ComponentActivity() {
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 } else {
-                                    readerShowPinyin = !readerShowPinyin
-                                    readerPrefs.edit().putBoolean("show_pinyin", readerShowPinyin).apply()
+                                    vm.togglePinyin()
                                 }
                             },
-                            onToggleVolumeScroll = { volumeScrollEnabled = !volumeScrollEnabled },
+                            onToggleKeepBarsPinned = { vm.toggleKeepBarsPinned() },
+                            onToggleBookmark = {
+                                val targetUrl = article.pageUrl.ifBlank { browserState.currentUrl }
+                                if (targetUrl.isNotBlank() && !BrowserUiState.isHomeUrl(targetUrl)) {
+                                    scope.launch {
+                                        val isNow = repo.toggleBookmark(
+                                            targetUrl,
+                                            article.titleVi.ifBlank { browserState.pageTitle }
+                                        )
+                                        if (browserState.currentUrl == targetUrl) {
+                                            updateActiveTabState { it.copy(isBookmarked = isNow) }
+                                        }
+                                        refreshLibraryLists()
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            if (isNow) "Đã lưu dấu trang" else "Đã bỏ dấu trang",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            },
+                            onToggleVolumeScroll = { vm.toggleVolumeScroll() },
+                            onOpenLibrary = {
+                                scope.launch {
+                                    refreshLibraryLists()
+                                    libraryInitialTab = 1
+                                    showLibrary = true
+                                }
+                            },
                             onOpenAutoNer = {
                                 scope.launch {
                                     refreshLibraryLists()
@@ -1350,9 +1939,10 @@ class MainActivity : ComponentActivity() {
                                         sp.zh.any { ch -> ch.code in 0x4E00..0x9FFF || ch.code in 0x3400..0x4DBF }
                                     }.take(20)
                                     val first = chips.firstOrNull()
-                                    if (activeProfile == null) {
+                                    val effectiveUrl = article.pageUrl.ifBlank { browserState.currentUrl }
+                                    if (activeProfile == null && effectiveUrl.isNotBlank() && !BrowserUiState.isHomeUrl(effectiveUrl)) {
                                         val created = repo.getOrCreateProfileForUrl(
-                                            article.pageUrl.ifBlank { browserState.currentUrl },
+                                            effectiveUrl,
                                             article.titleVi
                                         )
                                         applyProfileAndOverridesToEngine(created)
@@ -1369,9 +1959,38 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             },
-                            onNavigateChapter = { url -> navigateChapterInsideReader(url) },
+                            onOpenToc = { openToc() },
+                            onNavigateChapter = { url ->
+                                val offline = offlineChapters.firstOrNull { it.url == url }
+                                if (offline != null) {
+                                    openOfflineChapter(offline)
+                                } else {
+                                    navigateChapterInsideReader(url)
+                                }
+                            },
                             onPreloadNext = { url -> preloadChapterInBackground(url) },
-                            onSaveReaderProgress = { _ -> },
+                            onSaveReaderProgress = { idx ->
+                                vm.updateLiveReaderScrollIndex(idx)
+                                readerScrollSaveJob?.cancel()
+                                readerScrollSaveJob = scope.launch {
+                                    delay(450)
+                                    val curArt = readerArticle ?: return@launch
+                                    if (curArt.pageUrl.isNotBlank() && !BrowserUiState.isHomeUrl(curArt.pageUrl)) {
+                                        val prof = activeProfile ?: repo.findMatchingProfile(curArt.pageUrl)
+                                        vm.saveReaderSession(
+                                            url = curArt.pageUrl,
+                                            title = curArt.titleVi,
+                                            scrollIndex = idx,
+                                            activeProfileId = prof?.id ?: -1L,
+                                            inReader = true,
+                                            synchronous = false
+                                        )
+                                        if (prof != null) {
+                                            repo.updateReadingProgress(prof.id, curArt.pageUrl, curArt.titleVi, idx, true)
+                                        }
+                                    }
+                                }
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -1505,6 +2124,52 @@ class MainActivity : ComponentActivity() {
                             batchStatusText = batchStatusText,
                             batchProgress = batchProgress,
                             savedBatchChapterCount = savedBatchChapterCount,
+                            appVersionName = appVersion,
+                            updateChecking = updateChecking,
+                            updateStatus = updateStatus,
+                            updateInfo = updateInfo,
+                            onCheckUpdate = { checkForUpdate(manual = true) },
+                            onOpenUpdate = { showUpdateDialog = true },
+                            offlineChapters = offlineChapters,
+                            offlineBytes = offlineBytes,
+                            onOpenOfflineChapter = { ch -> openOfflineChapter(ch) },
+                            onDeleteOfflineChapter = { ch ->
+                                val pid = activeProfile?.id
+                                if (pid != null) {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            BatchChapterDownloader.deleteSavedChapter(applicationContext, pid, ch.url)
+                                        }
+                                        offlineChapters = withContext(Dispatchers.IO) {
+                                            BatchChapterDownloader.loadSavedChapters(applicationContext, pid)
+                                        }
+                                        offlineBytes = withContext(Dispatchers.IO) {
+                                            BatchChapterDownloader.savedChaptersSize(applicationContext, pid)
+                                        }
+                                        savedBatchChapterCount = offlineChapters.size
+                                        readingStats = repo.getReadingStats()
+                                    }
+                                }
+                            },
+                            onClearOfflineChapters = {
+                                val pid = activeProfile?.id
+                                if (pid != null) {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            BatchChapterDownloader.clearSavedChapters(applicationContext, pid)
+                                        }
+                                        offlineChapters = emptyList()
+                                        offlineBytes = 0L
+                                        savedBatchChapterCount = 0
+                                        readingStats = repo.getReadingStats()
+                                    }
+                                }
+                            },
+                            fullPackDownloading = fullPackDownloading,
+                            onCancelFullPack = { fullPackCancelFlag.set(true) },
+                            onUpdateSiteRulesOnline = { updateSiteRulesOnline(manual = true) },
+                            siteRulesUpdating = siteRulesUpdating,
+                            onReverseSearch = { query -> reverseSearch(query) },
                             onDismiss = { showLibrary = false },
                             onContinueStory = { profile ->
                                 scope.launch {
@@ -1515,6 +2180,9 @@ class MainActivity : ComponentActivity() {
                                         openReaderAfter = profile.lastInReader
                                     )
                                 }
+                            },
+                            onDeleteProfile = { profile ->
+                                scope.launch { deleteStoryProfile(profile) }
                             },
                             onExportBackupJson = {
                                 exportBackupLauncher.launch("vietphrase_backup.json")
@@ -1559,21 +2227,27 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             onDownloadFullPack = {
+                                fullPackCancelFlag.set(false)
+                                fullPackDownloading = true
                                 importInProgress = true
                                 importProgress = 0.05f
                                 importStatusMessage = "Đang chuẩn bị tải bộ từ điển FULL (8.1 MB)..."
                                 scope.launch {
                                     val rep = DictionaryBootstrap.downloadAndInstallFullPack(
                                         context = applicationContext,
-                                        engine = engine
+                                        engine = engine,
+                                        cancelFlag = fullPackCancelFlag
                                     ) { msg, prog ->
                                         importStatusMessage = msg
                                         importProgress = prog
                                     }
+                                    fullPackDownloading = false
                                     importInProgress = false
+                                    reverseIndex = null
                                     isFullPackInstalled = DictionaryBootstrap.isFullPackInstalled(applicationContext)
                                     if (rep.loaded) {
-                                        bootstrap = rep
+                                        applyProfileAndOverridesToEngine(activeProfile)
+                                        bootstrap = rep.copy(stats = engine.getStats())
                                         dictSourceLabel = rep.sourceLabel
                                         importStatusMessage = "Đã cài bộ FULL (${rep.stats.vpEntries} mục VP)!"
                                         refreshPlayground(playgroundInput)
@@ -1798,6 +2472,45 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         )
+                    }
+
+                    if (showToc) {
+                        TocDialog(
+                            chapters = tocChapters,
+                            currentUrl = readerArticle?.pageUrl ?: "",
+                            onSelect = { ch ->
+                                showToc = false
+                                val offline = offlineChapters.firstOrNull { it.url == ch.url }
+                                if (offline != null) {
+                                    openOfflineChapter(offline)
+                                } else {
+                                    navigateChapterInsideReader(ch.url)
+                                }
+                            },
+                            onDismiss = { showToc = false }
+                        )
+                    }
+
+                    if (showUpdateDialog) {
+                        val info = updateInfo
+                        if (info != null) {
+                            UpdateDialog(
+                                info = info,
+                                currentVersion = appVersion,
+                                isFullFlavor = isFullFlavor,
+                                downloading = updateDownloading,
+                                progress = updateProgress,
+                                progressText = updateProgressText,
+                                statusText = updateStatus,
+                                apkReady = updateApkFile?.exists() == true,
+                                onDownload = { startUpdateDownload(info) },
+                                onInstall = { startInstallUpdate() },
+                                onDismiss = {
+                                    if (updateDownloading) updateCancelFlag.set(true)
+                                    showUpdateDialog = false
+                                }
+                            )
+                        }
                     }
                 }
             }

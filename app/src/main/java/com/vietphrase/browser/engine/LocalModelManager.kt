@@ -26,21 +26,65 @@ object LocalModelManager {
     val CATALOG: List<LocalModelSpec> = listOf(
         LocalModelSpec(
             id = "hy_mt_1_8b",
-            displayName = "HY-MT1.5-1.8B (Q4_K_M)",
+            displayName = "HY-MT1.5-1.8B (Q4_K_M · RAM 6 GB)",
             fileName = "HY-MT1.5-1.8B-Q4_K_M.gguf",
             downloadUrl = "https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/resolve/main/HY-MT1.5-1.8B-Q4_K_M.gguf",
             approxSizeMb = 1081,
-            description = "Khuyên dùng · Tencent chính chủ, chuyên dịch Trung–Việt + thuật ngữ (~950 MB RAM)",
+            description = "Khuyên dùng RAM 6 GB · Tencent chính chủ, chạy nhanh ~5 tok/s (~1.1 GB RAM)",
             isRecommended = true,
             isTranslationSpecialist = true
         ),
         LocalModelSpec(
+            id = "hy_mt_1_8b_q6k",
+            displayName = "HY-MT1.5-1.8B (Q6_K · RAM 6 GB nét hơn)",
+            fileName = "HY-MT1.5-1.8B-Q6_K.gguf",
+            downloadUrl = "https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/resolve/main/HY-MT1.5-1.8B-Q6_K.gguf",
+            approxSizeMb = 1406,
+            description = "Tencent chính chủ · Lượng tử Q6_K giữ nghĩa chuẩn hơn Q4 (~1.5 GB RAM)",
+            isTranslationSpecialist = true
+        ),
+        LocalModelSpec(
+            id = "hy_mt_1_8b_q8",
+            displayName = "HY-MT1.5-1.8B (Q8_0 · Chuẩn 8-bit)",
+            fileName = "HY-MT1.5-1.8B-Q8_0.gguf",
+            downloadUrl = "https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/resolve/main/HY-MT1.5-1.8B-Q8_0.gguf",
+            approxSizeMb = 1820,
+            description = "Tencent chính chủ · Độ chính xác gần bản gốc FP16, cho máy RAM 6–8 GB",
+            isTranslationSpecialist = true
+        ),
+        LocalModelSpec(
+            id = "translategemma_4b",
+            displayName = "TranslateGemma-4B-IT (Q4_K_M · RAM 8 GB+)",
+            fileName = "translategemma-4b-it.Q4_K_M.gguf",
+            downloadUrl = "https://huggingface.co/mradermacher/translategemma-4b-it-GGUF/resolve/main/translategemma-4b-it.Q4_K_M.gguf",
+            approxSizeMb = 2375,
+            description = "Chuyên dịch của Google (Gemma 3 4B) · Văn phong tự nhiên hơn 1.8B (~3.2 GB RAM)",
+            isTranslationSpecialist = true
+        ),
+        LocalModelSpec(
+            id = "qwen3_4b",
+            displayName = "Qwen3-4B (Q4_K_M · RAM 8 GB+)",
+            fileName = "Qwen3-4B-Q4_K_M.gguf",
+            downloadUrl = "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf",
+            approxSizeMb = 2382,
+            description = "Alibaba chính chủ · Hiểu ngữ cảnh & tiếng lóng hiện đại/Qidian tốt (~3.2 GB RAM)"
+        ),
+        LocalModelSpec(
             id = "qwen25_3b",
-            displayName = "Qwen2.5-3B-Instruct (Q4_K_M)",
+            displayName = "Qwen2.5-3B-Instruct (Q4_K_M · RAM 8 GB+)",
             fileName = "qwen2.5-3b-instruct-q4_k_m.gguf",
             downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
             approxSizeMb = 2007,
-            description = "Alibaba chính chủ · Cho máy RAM 8 GB+"
+            description = "Alibaba chính chủ · Cân bằng giữa tốc độ và ngữ cảnh (~2.7 GB RAM)"
+        ),
+        LocalModelSpec(
+            id = "hy_mt_7b",
+            displayName = "HY-MT1.5-7B (Q4_K_M · RAM 12 GB+)",
+            fileName = "HY-MT1.5-7B-Q4_K_M.gguf",
+            downloadUrl = "https://huggingface.co/tencent/HY-MT1.5-7B-GGUF/resolve/main/HY-MT1.5-7B-Q4_K_M.gguf",
+            approxSizeMb = 4410,
+            description = "Tencent Flagship 7B · Chất lượng tiệm cận cloud, chỉ dành cho máy RAM 12 GB+",
+            isTranslationSpecialist = true
         )
     )
 

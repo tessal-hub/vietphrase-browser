@@ -46,6 +46,9 @@ import com.vietphrase.browser.engine.DictLayerType
 import com.vietphrase.browser.engine.EngineStats
 import com.vietphrase.browser.engine.LocalModelManager
 import com.vietphrase.browser.engine.LocalModelSpec
+import com.vietphrase.browser.browser.SiteRulesUpdater
+import com.vietphrase.browser.engine.OnlineAiPresets
+import com.vietphrase.browser.engine.UpdateInfo
 import java.io.File
 
 @Composable
@@ -82,7 +85,17 @@ internal fun LibraryDictionaryTab(
     onSaveTtsRule: (from: String, to: String) -> Unit = { _, _ -> },
     onDeleteTtsRule: (from: String) -> Unit = {},
     onImportSiteRulesJson: () -> Unit = {},
-    onOpenLab: () -> Unit = {}
+    onOpenLab: () -> Unit = {},
+    appVersionName: String = "",
+    updateChecking: Boolean = false,
+    updateStatus: String = "",
+    updateInfo: UpdateInfo? = null,
+    onCheckUpdate: () -> Unit = {},
+    onOpenUpdate: () -> Unit = {},
+    fullPackDownloading: Boolean = false,
+    onCancelFullPack: () -> Unit = {},
+    onUpdateSiteRulesOnline: () -> Unit = {},
+    siteRulesUpdating: Boolean = false
 ) {
     var provider by remember(aiConfig.provider) { mutableStateOf(aiConfig.provider) }
     var genrePreset by remember(aiConfig.genrePreset) { mutableStateOf(aiConfig.genrePreset) }
@@ -179,15 +192,27 @@ internal fun LibraryDictionaryTab(
 
         HorizontalDivider()
 
-        Button(
-            onClick = onDownloadFullPack,
-            enabled = !importInProgress,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                if (isFullPackInstalled) "Cập nhật bộ FULL (8.1 MB · 628k mục)"
-                else "Tải bộ từ điển FULL (8.1 MB · 628k mục)"
-            )
+        if (fullPackDownloading) {
+            OutlinedButton(
+                onClick = onCancelFullPack,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Dừng tải bộ FULL",
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        } else {
+            Button(
+                onClick = onDownloadFullPack,
+                enabled = !importInProgress,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    if (isFullPackInstalled) "Cập nhật bộ FULL (8.1 MB · 628k mục)"
+                    else "Tải bộ từ điển FULL (8.1 MB · 628k mục)"
+                )
+            }
         }
 
         OutlinedButton(
@@ -230,6 +255,18 @@ internal fun LibraryDictionaryTab(
             TextButton(onClick = onRestoreSampleDicts, enabled = !importInProgress) {
                 Text("Khôi phục bộ cơ bản", fontSize = 12.sp)
             }
+        }
+
+        TextButton(
+            onClick = onUpdateSiteRulesOnline,
+            enabled = !siteRulesUpdating,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = if (siteRulesUpdating) "Đang tải Site Rules..."
+                else "Tải Site Rules mới nhất từ GitHub (${SiteRulesUpdater.REMOTE_RULES_VERSION})",
+                fontSize = 12.sp
+            )
         }
 
         // Expandable TTS Pronunciation Dictionary
@@ -403,9 +440,9 @@ internal fun LibraryDictionaryTab(
                     }
                 }
                 val quickHint = when (provider) {
-                    AiProvider.LOCAL_OFFLINE -> "Chọn tải HY-MT1.5 (~1.08 GB) bên dưới hoặc chép file .gguf vào Downloads rồi bấm Chọn file → vào Đọc bấm Dịch AI."
-                    AiProvider.GEMINI -> "Tạo API Key miễn phí tại aistudio.google.com/apikey → dán vào ô dưới → bấm Lưu cấu hình AI."
-                    AiProvider.OPENAI_COMPATIBLE -> "Hỗ trợ OpenAI, DeepSeek, Groq hoặc Ollama/LM Studio chạy trên máy tính cùng Wi-Fi."
+                    AiProvider.LOCAL_OFFLINE -> "Chọn tải model phù hợp RAM bên dưới (6 GB: HY-MT1.5 Q4/Q6/Q8 · 8 GB+: TranslateGemma-4B / Qwen3-4B) hoặc nạp file .gguf từ Downloads."
+                    AiProvider.GEMINI -> "Tạo API Key miễn phí tại aistudio.google.com/apikey → chọn Gemini 2.5 Flash bên dưới → dán key → Lưu cấu hình AI."
+                    AiProvider.OPENAI_COMPATIBLE -> "Chạm 1 chạm để chọn DeepSeek V3 (dịch truyện mượt nhất), Groq, OpenAI hoặc Ollama/LM Studio chạy trên PC cùng Wi-Fi."
                 }
                 Text(quickHint, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 17.sp)
                 if (showModelGuide) {
@@ -600,6 +637,27 @@ internal fun LibraryDictionaryTab(
                     Text("Mở VietPhrase Lab (Kiểm thử)", fontSize = 12.sp)
                 }
             } else {
+                Text("Chọn nhanh cấu hình phổ biến:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OnlineAiPresets.ALL.filter { it.provider == provider }.forEach { presetSpec ->
+                        val isCurrent = model.equals(presetSpec.model, ignoreCase = true) &&
+                            (provider == AiProvider.GEMINI || baseUrl.trimEnd('/') == presetSpec.baseUrl.trimEnd('/'))
+                        val onPickPreset = {
+                            model = presetSpec.model
+                            baseUrl = presetSpec.baseUrl
+                        }
+                        if (isCurrent) {
+                            Button(onClick = onPickPreset) { Text(presetSpec.label, fontSize = 11.sp, maxLines = 1) }
+                        } else {
+                            OutlinedButton(onClick = onPickPreset) { Text(presetSpec.label, fontSize = 11.sp, maxLines = 1) }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
@@ -640,6 +698,57 @@ internal fun LibraryDictionaryTab(
                     },
                     modifier = Modifier.align(Alignment.End)
                 ) { Text("Lưu cấu hình AI") }
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        // OTA update via GitHub Releases
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "Cập nhật ứng dụng (OTA)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "Phiên bản hiện tại: v$appVersionName",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (updateStatus.isNotBlank()) {
+                Text(updateStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onCheckUpdate,
+                    enabled = !updateChecking,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = if (updateChecking) "Đang kiểm tra..." else "Kiểm tra cập nhật",
+                        fontSize = 12.sp,
+                        maxLines = 1
+                    )
+                }
+                if (updateInfo != null) {
+                    Button(
+                        onClick = onOpenUpdate,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Cập nhật v${updateInfo.version}", fontSize = 12.sp, maxLines = 1)
+                    }
+                }
             }
         }
     }

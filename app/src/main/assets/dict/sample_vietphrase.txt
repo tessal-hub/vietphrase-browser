@@ -237,6 +237,14 @@
 神秘=bí ẩn
 恐怖=khủng bố
 力量=sức mạnh
+能量=năng lượng
+利爪=lợi trảo/vuốt sắc
+白银=bạch ngân/bạc trắng
+吸血鬼=ma cà rồng/hấp huyết quỷ
+修炼故事=câu chuyện tu luyện
+林中剑影=bóng kiếm trong rừng
+半透明=bán trong suốt
+五六=năm sáu
 速度=tốc độ
 时间=thời gian
 空间=không gian

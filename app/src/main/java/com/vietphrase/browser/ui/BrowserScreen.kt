@@ -73,6 +73,7 @@ import com.vietphrase.browser.browser.BrowserUiState
 import com.vietphrase.browser.browser.TabManager
 import com.vietphrase.browser.browser.VpWebView
 import com.vietphrase.browser.browser.WebViewConvertBridge
+import com.vietphrase.browser.data.ReadingStats
 import com.vietphrase.browser.data.StoryProfile
 import com.vietphrase.browser.ui.theme.VpColors
 import com.vietphrase.browser.ui.theme.VpIcons
@@ -107,8 +108,10 @@ fun BrowserScreen(
     isActiveScreen: Boolean,
     storyProfiles: List<StoryProfile> = emptyList(),
     onContinueStory: (StoryProfile) -> Unit = {},
+    onDeleteProfile: (StoryProfile) -> Unit = {},
     bootMessage: String = "Đang khởi tạo VietPhrase 2.0 Engine...",
     bootProgress: Float = 0f,
+    readingStats: ReadingStats? = null,
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
@@ -518,8 +521,95 @@ fun BrowserScreen(
                             onUrlInputChange = { txt -> onTabStateChange(activeTab.id) { it.copy(urlInput = txt) } },
                             onSubmitUrl = { navigateTo(it) },
                             onContinueStory = onContinueStory,
+                            onDeleteProfile = onDeleteProfile,
+                            readingStats = readingStats,
                             onOpenDemo = { navigateTo(BrowserUiState.DEMO_URL) }
                         )
+                    } else if (state.chapterPrevUrl.isNotBlank() || state.chapterNextUrl.isNotBlank()) {
+                        // Compact floating Prev / Next chapter pills above bottom bar in WebView mode
+                        val prevEnabled = state.chapterPrevUrl.isNotBlank()
+                        val nextEnabled = state.chapterNextUrl.isNotBlank()
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 14.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(VpColors.SurfaceContainerHigh.copy(alpha = 0.95f))
+                                    .border(1.dp, VpColors.SurfaceBorder, RoundedCornerShape(20.dp))
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = "Chương trước"
+                                    }
+                                    .clickable(enabled = prevEnabled) {
+                                        val wv = activeWebView ?: return@clickable
+                                        loadedTabIds[activeTab.id] = true
+                                        bridge.loadUrl(wv, state.chapterPrevUrl)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = VpIcons.ChevronLeft,
+                                    contentDescription = null,
+                                    tint = if (prevEnabled) VpColors.OnSurface else VpColors.OnSurfaceVariant.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Trước",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (prevEnabled) VpColors.OnSurface else VpColors.OnSurfaceVariant.copy(alpha = 0.45f),
+                                    maxLines = 1
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(
+                                        if (nextEnabled) VpColors.PrimaryContainer.copy(alpha = 0.96f)
+                                        else VpColors.SurfaceContainerHigh.copy(alpha = 0.95f)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (nextEnabled) VpColors.Primary.copy(alpha = 0.45f) else VpColors.SurfaceBorder,
+                                        RoundedCornerShape(20.dp)
+                                    )
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = "Chương sau"
+                                    }
+                                    .clickable(enabled = nextEnabled) {
+                                        val wv = activeWebView ?: return@clickable
+                                        loadedTabIds[activeTab.id] = true
+                                        bridge.loadUrl(wv, state.chapterNextUrl)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Sau",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (nextEnabled) VpColors.OnPrimaryContainer else VpColors.OnSurfaceVariant.copy(alpha = 0.45f),
+                                    maxLines = 1
+                                )
+                                Icon(
+                                    imageVector = VpIcons.ChevronRight,
+                                    contentDescription = null,
+                                    tint = if (nextEnabled) VpColors.OnPrimaryContainer else VpColors.OnSurfaceVariant.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                 } else {
                     Box(

@@ -108,13 +108,19 @@ std::vector<std::string> splitSenses(const std::string& rawVal, size_t maxSenses
     const std::string kBrokenBar = "\xC2\xA6"; // U+00A6 '¦' used in some QT forks
     while (pos <= rawVal.size() && senses.size() < maxSenses) {
         size_t slash = rawVal.find('/', pos);
+        size_t pipe = rawVal.find('|', pos);
         size_t bar = rawVal.find(kBrokenBar, pos);
         size_t sep = std::string::npos;
         size_t sepLen = 1;
-        if (slash != std::string::npos && (bar == std::string::npos || slash < bar)) {
+        if (slash != std::string::npos) {
             sep = slash;
             sepLen = 1;
-        } else if (bar != std::string::npos) {
+        }
+        if (pipe != std::string::npos && (sep == std::string::npos || pipe < sep)) {
+            sep = pipe;
+            sepLen = 1;
+        }
+        if (bar != std::string::npos && (sep == std::string::npos || bar < sep)) {
             sep = bar;
             sepLen = kBrokenBar.size();
         }

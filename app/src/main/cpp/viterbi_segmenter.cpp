@@ -40,8 +40,16 @@ int32_t scoreCandidate(uint8_t layer, size_t charLen, const char* keyPtr = nullp
             // but does NOT shatter a genuine 2+ char VietPhrase word.
             return 14;
         case LAYER_GLOBAL_NAME:
-            if (charLen >= 2) {
-                return baseVpScore(charLen) + 25;
+            if (charLen == 2) {
+                // Beat 2-char VP (42) without shattering 3-char (66) or 4-char (94) VP phrases.
+                return baseVpScore(2) + 8;
+            }
+            if (charLen == 3) {
+                // Beat 3-char VP (66) and 2+2 accidental splits (84).
+                return baseVpScore(3) + 10;
+            }
+            if (charLen >= 4) {
+                return baseVpScore(charLen) + 12;
             }
             // Single-char global name (e.g. 林) must not break 2-char words like 林中.
             return 12;
@@ -77,6 +85,121 @@ void fillFromSenseView(Candidate& c, const SenseView& sv) {
     for (uint8_t i = 0; i < sv.senseCount && i < 3; ++i) {
         c.senses[i] = sv.sense(i);
     }
+}
+
+bool isPureAsciiWithLetter(std::string_view val) {
+    if (val.empty()) return false;
+    bool hasLetter = false;
+    for (char ch : val) {
+        unsigned char c = static_cast<unsigned char>(ch);
+        if (c >= 0x80) return false;
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+            hasLetter = true;
+        }
+    }
+    return hasLetter;
+}
+
+bool hasGlobalNameMarkupJunk(std::string_view val) {
+    for (char c : val) {
+        if (c == '{' || c == '}' || c == '[' || c == ']') return true;
+    }
+    if (val.find("(*") != std::string_view::npos || val.find("&#") != std::string_view::npos) {
+        return true;
+    }
+    return false;
+}
+
+bool equalsIgnoreCaseAscii(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        char ca = (a[i] >= 'A' && a[i] <= 'Z') ? static_cast<char>(a[i] + ('a' - 'A')) : a[i];
+        char cb = (b[i] >= 'A' && b[i] <= 'Z') ? static_cast<char>(b[i] + ('a' - 'A')) : b[i];
+        if (ca != cb) return false;
+    }
+    return true;
+}
+
+bool isValidAsciiViSyllable(std::string_view w) {
+    if (w.empty()) return false;
+    bool hasVowel = false;
+    for (char raw : w) {
+        char c = (raw >= 'A' && raw <= 'Z') ? static_cast<char>(raw + ('a' - 'A')) : raw;
+        if (c < 'a' || c > 'z') return false;
+        if (c == 'f' || c == 'j' || c == 'w' || c == 'z') return false;
+        if (c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' || c == 'y') {
+            hasVowel = true;
+        }
+    }
+    if (!hasVowel) return false;
+    char last = w.back();
+    if (last >= 'A' && last <= 'Z') last = static_cast<char>(last + ('a' - 'A'));
+    if (last == 'a' || last == 'e' || last == 'i' || last == 'o' || last == 'u' || last == 'y' ||
+        last == 'c' || last == 'm' || last == 'n' || last == 'p' || last == 't') {
+        return true;
+    }
+    if (w.size() >= 2) {
+        char prev = w[w.size() - 2];
+        if (prev >= 'A' && prev <= 'Z') prev = static_cast<char>(prev + ('a' - 'A'));
+        if ((prev == 'n' && (last == 'g' || last == 'h')) || (prev == 'c' && last == 'h')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Distinguishes genuine unaccented Han-Viet names (e.g. 罗峰=La Phong) from
+// English/fandom pollution (e.g. 能量=Energon, 利爪=Talon, 东区=East End).
+bool looksLikeUnaccentedHanViet(
+    const uint8_t* data,
+    const CodepointIndex& idx,
+    size_t cpPos,
+    size_t charLen,
+    std::string_view val,
+    const MmapVpdDictionary* phienAm
+) {
+    if (charLen == 0 || charLen > 16) return false;
+    std::string_view words[16];
+    size_t wordCount = 0;
+    size_t p = 0;
+    while (p < val.size()) {
+        while (p < val.size() && val[p] == ' ') ++p;
+        if (p >= val.size()) break;
+        size_t start = p;
+        while (p < val.size() && val[p] != ' ') ++p;
+        if (wordCount >= 16) return false;
+        words[wordCount++] = val.substr(start, p - start);
+    }
+    if (wordCount != charLen) return false;
+    for (size_t k = 0; k < wordCount; ++k) {
+        if (!isValidAsciiViSyllable(words[k])) return false;
+    }
+    if (phienAm && phienAm->isLoaded()) {
+        for (size_t k = 0; k < charLen; ++k) {
+            size_t chStart = idx.byteOffsets[cpPos + k];
+            size_t chBytes = idx.byteOffsets[cpPos + k + 1] - chStart;
+            bool hasEntry = false;
+            bool matched = false;
+            phienAm->commonPrefixSearch(
+                data + chStart, chBytes,
+                [&](size_t matchLen, const SenseView& sv) {
+                    if (matchLen != chBytes || sv.senseCount == 0) return;
+                    hasEntry = true;
+                    for (uint8_t s = 0; s < sv.senseCount; ++s) {
+                        std::string_view reading(sv.ptrs[s], sv.lens[s]);
+                        if (equalsIgnoreCaseAscii(words[k], reading)) {
+                            matched = true;
+                            break;
+                        }
+                    }
+                }
+            );
+            if (hasEntry && !matched) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 void gatherCandidatesAt(
@@ -128,23 +251,8 @@ void gatherCandidatesAt(
         );
     }
 
-    if (layers.globalNames && layers.globalNames->isLoaded()) {
-        layers.globalNames->commonPrefixSearch(
-            data + byteStart, searchMaxBytes,
-            [&](size_t matchLen, const SenseView& sv) {
-                size_t endCp = byteLenToEndCp(matchLen);
-                if (endCp == 0) return;
-                Candidate c;
-                c.endCp = endCp;
-                c.charLen = endCp - cpPos;
-                c.layer = LAYER_GLOBAL_NAME;
-                fillFromSenseView(c, sv);
-                c.score = scoreCandidate(LAYER_GLOBAL_NAME, c.charLen);
-                out.push_back(std::move(c));
-            }
-        );
-    }
-
+    // Gather VietPhrase first so we know exact-length VP hits when filtering GlobalNames.
+    uint32_t vpExactLenMask = 0;
     if (layers.vietPhrase && layers.vietPhrase->isLoaded()) {
         layers.vietPhrase->commonPrefixSearch(
             data + byteStart, searchMaxBytes,
@@ -162,6 +270,45 @@ void gatherCandidatesAt(
                     reinterpret_cast<const char*>(data + byteStart),
                     matchLen
                 );
+                if (c.charLen <= 16) {
+                    vpExactLenMask |= (1u << c.charLen);
+                }
+                out.push_back(std::move(c));
+            }
+        );
+    }
+
+    if (layers.globalNames && layers.globalNames->isLoaded()) {
+        layers.globalNames->commonPrefixSearch(
+            data + byteStart, searchMaxBytes,
+            [&](size_t matchLen, const SenseView& sv) {
+                size_t endCp = byteLenToEndCp(matchLen);
+                if (endCp == 0) return;
+                size_t charLen = endCp - cpPos;
+                if (sv.senseCount == 0 || !sv.ptrs[0] || sv.lens[0] == 0) return;
+                std::string_view primaryVal(sv.ptrs[0], sv.lens[0]);
+
+                // Engine-level anti-pollution guard for GlobalNames (StoryNames is NEVER filtered):
+                // 1. Reject raw community markup junk like {Bạo Quân}, [Storm City], (*note).
+                if (hasGlobalNameMarkupJunk(primaryVal)) return;
+                // 2. Never allow pure-ASCII English/fandom GlobalNames (e.g. Energon, Talon,
+                //    Shirogane, Raven, Shadow) to hijack VietPhrase or normal Chinese words.
+                //    Genuine unaccented Han-Viet names (e.g. 罗峰=La Phong) are preserved unless
+                //    VietPhrase already has an exact Vietnamese entry for the same key.
+                if (isPureAsciiWithLetter(primaryVal)) {
+                    bool vpHasExact = (charLen <= 16) && ((vpExactLenMask & (1u << charLen)) != 0);
+                    if (vpHasExact) return;
+                    if (!looksLikeUnaccentedHanViet(data, idx, cpPos, charLen, primaryVal, layers.phienAm)) {
+                        return;
+                    }
+                }
+
+                Candidate c;
+                c.endCp = endCp;
+                c.charLen = charLen;
+                c.layer = LAYER_GLOBAL_NAME;
+                fillFromSenseView(c, sv);
+                c.score = scoreCandidate(LAYER_GLOBAL_NAME, c.charLen);
                 out.push_back(std::move(c));
             }
         );

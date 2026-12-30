@@ -1,7 +1,25 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Release signing: keystore.properties (gitignored) or VP_* env vars (CI secrets).
+// Falls back to debug signing when unset so local builds keep working.
+val keystoreProperties = Properties().apply {
+    val propsFile = rootProject.file("keystore.properties")
+    if (propsFile.exists()) propsFile.inputStream().use { load(it) }
+}
+
+fun signingValue(property: String, env: String): String? =
+    System.getenv(env) ?: keystoreProperties.getProperty(property)?.takeIf { it.isNotBlank() }
+
+val releaseStorePath = signingValue("storeFile", "VP_KEYSTORE_PATH")
+val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
+    signingValue("storePassword", "VP_KEYSTORE_PASSWORD") != null &&
+    signingValue("keyAlias", "VP_KEY_ALIAS") != null &&
+    signingValue("keyPassword", "VP_KEY_PASSWORD") != null
 
 android {
     namespace = "com.vietphrase.browser"
@@ -12,8 +30,8 @@ android {
         applicationId = "com.vietphrase.browser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.4.0"
+        versionCode = 6
+        versionName = "2.5.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -45,6 +63,17 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            if (hasReleaseSigning) {
+                storeFile = rootProject.file(releaseStorePath!!)
+                storePassword = signingValue("storePassword", "VP_KEYSTORE_PASSWORD")
+                keyAlias = signingValue("keyAlias", "VP_KEY_ALIAS")
+                keyPassword = signingValue("keyPassword", "VP_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -53,7 +82,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
         debug {
             isMinifyEnabled = false

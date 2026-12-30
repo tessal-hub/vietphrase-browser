@@ -37,20 +37,16 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -78,7 +74,9 @@ import com.vietphrase.browser.browser.ReaderArticle
 import com.vietphrase.browser.browser.ReaderTheme
 import com.vietphrase.browser.engine.PinyinHelper
 import com.vietphrase.browser.service.TtsPlaybackState
+import com.vietphrase.browser.ui.theme.VpColors
 import com.vietphrase.browser.ui.theme.VpIcons
+import com.vietphrase.browser.ui.theme.readerColorScheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -88,10 +86,16 @@ fun ReaderScreen(
     article: ReaderArticle,
     theme: ReaderTheme,
     fontSizeSp: Int,
+    pinyinFontSizeSp: Int = 13,
+    hanziFontSizeSp: Int = 15,
+    lineSpacing: Float = 1.7f,
     useSerif: Boolean,
     bilingualMode: Boolean,
     showPinyin: Boolean = false,
+    keepBarsPinned: Boolean = false,
     nerCount: Int = 0,
+    isBookmarked: Boolean = false,
+    initialScrollIndex: Int = 0,
     volumeScrollEnabled: Boolean,
     volumeScrollSeq: Int,
     volumeScrollDir: Int, // +1 down, -1 up
@@ -107,11 +111,20 @@ fun ReaderScreen(
     onCycleTheme: () -> Unit,
     onDecreaseFont: () -> Unit,
     onIncreaseFont: () -> Unit,
+    onDecreasePinyinFont: () -> Unit = {},
+    onIncreasePinyinFont: () -> Unit = {},
+    onDecreaseHanziFont: () -> Unit = {},
+    onIncreaseHanziFont: () -> Unit = {},
+    onSelectLineSpacing: (Float) -> Unit = {},
     onToggleFontFamily: () -> Unit,
     onToggleBilingual: () -> Unit,
     onTogglePinyin: () -> Unit = {},
+    onToggleKeepBarsPinned: () -> Unit = {},
+    onToggleBookmark: () -> Unit = {},
     onToggleVolumeScroll: () -> Unit,
+    onOpenLibrary: () -> Unit = {},
     onOpenAutoNer: () -> Unit = {},
+    onOpenToc: () -> Unit = {},
     onRequestAiPolish: () -> Unit,
     onCancelAiPolish: () -> Unit = {},
     onToggleAiView: () -> Unit,
@@ -125,12 +138,24 @@ fun ReaderScreen(
     onSaveReaderProgress: (scrollIndex: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialScrollIndex.coerceAtLeast(0)
+    )
     val paragraphs = article.displayParagraphs(useAiPolish)
+    val safePinyinSp = pinyinFontSizeSp.coerceIn(10, 24)
+    val safeHanziSp = hanziFontSizeSp.coerceIn(11, 28)
     val isSpeakingHere = ttsState.isPlaying || ttsState.isPaused
     val speakingIndex = if (isSpeakingHere) ttsState.paragraphIndex else -1
     var lastPreloadedForUrl by remember(article.pageUrl) { mutableStateOf("") }
     var showSettingsSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(keepBarsPinned) {
+        if (keepBarsPinned && !barsVisible) {
+            onBarsVisibleChange(true)
+        }
+    }
+
+    val effectiveBarsVisible = keepBarsPinned || barsVisible || showSettingsSheet
 
     // Auto-fade polishStatus banner after 2.5s once idle so reading stays serene
     var showStatusBanner by remember { mutableStateOf(false) }
@@ -153,9 +178,9 @@ fun ReaderScreen(
         }
     }
 
-    // Reset scroll when switching chapters
+    // Restore saved scroll index (or top = 0) when switching chapters
     LaunchedEffect(article.pageUrl) {
-        listState.scrollToItem(0)
+        listState.scrollToItem(initialScrollIndex.coerceIn(0, paragraphs.size))
     }
 
     // Volume Up / Down smooth page scroll
@@ -196,7 +221,7 @@ fun ReaderScreen(
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val extraBannerDp by animateDpAsState(
-        targetValue = if (showStatusBanner && (barsVisible || isPolishing || isLoadingChapter)) 28.dp else 0.dp,
+        targetValue = if (showStatusBanner && (effectiveBarsVisible || isPolishing || isLoadingChapter)) 28.dp else 0.dp,
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "statusClearance"
     )
@@ -209,9 +234,11 @@ fun ReaderScreen(
         easing = FastOutSlowInEasing
     )
 
+    MaterialTheme(colorScheme = readerColorScheme(theme)) {
     Surface(
         modifier = modifier.fillMaxSize(),
-        color = theme.bg
+        color = theme.bg,
+        contentColor = theme.fg
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             // Spacious serene reading canvas (max 640dp line width)
@@ -226,7 +253,7 @@ fun ReaderScreen(
                     .clickable(
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() }
-                    ) { onBarsVisibleChange(!barsVisible) }
+                    ) { onBarsVisibleChange(if (keepBarsPinned) true else !barsVisible) }
                     .padding(horizontal = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
@@ -260,6 +287,32 @@ fun ReaderScreen(
                                 color = theme.sub,
                                 fontSize = 12.sp
                             )
+                            if (article.prevUrl.isNotBlank() || article.nextUrl.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    ChapterQuickChip(
+                                        label = "Chương trước",
+                                        icon = VpIcons.ChevronLeft,
+                                        iconFirst = true,
+                                        enabled = article.prevUrl.isNotBlank() && !isLoadingChapter,
+                                        theme = theme,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onNavigateChapter(article.prevUrl) }
+                                    )
+                                    ChapterQuickChip(
+                                        label = "Chương sau",
+                                        icon = VpIcons.ChevronRight,
+                                        iconFirst = false,
+                                        enabled = article.nextUrl.isNotBlank() && !isLoadingChapter,
+                                        theme = theme,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onNavigateChapter(article.nextUrl) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -281,7 +334,7 @@ fun ReaderScreen(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (isCurrent) theme.accentBg else Color.Transparent)
                                 .combinedClickable(
-                                    onClick = { onBarsVisibleChange(!barsVisible) },
+                                    onClick = { onBarsVisibleChange(if (keepBarsPinned) true else !barsVisible) },
                                     onLongClick = { onLongPressParagraph(idx, origZh, para) },
                                     onLongClickLabel = "Sửa từ hoặc thêm Name"
                                 )
@@ -297,8 +350,8 @@ fun ReaderScreen(
                                     Text(
                                         text = pinyin,
                                         color = theme.accent,
-                                        fontSize = (fontSizeSp - 4).coerceAtLeast(12).sp,
-                                        lineHeight = ((fontSizeSp - 4).coerceAtLeast(12) * 1.45f).sp,
+                                        fontSize = safePinyinSp.sp,
+                                        lineHeight = (safePinyinSp * 1.45f).sp,
                                         fontFamily = FontFamily.SansSerif
                                     )
                                 }
@@ -307,15 +360,15 @@ fun ReaderScreen(
                                 Text(
                                     text = origZh,
                                     color = theme.sub,
-                                    fontSize = (fontSizeSp - 3).coerceAtLeast(12).sp,
-                                    lineHeight = ((fontSizeSp - 3).coerceAtLeast(12) * 1.45f).sp
+                                    fontSize = safeHanziSp.sp,
+                                    lineHeight = (safeHanziSp * 1.45f).sp
                                 )
                             }
                             Text(
                                 text = para,
                                 color = if (isCurrent) theme.onAccentBg else theme.fg,
                                 fontSize = fontSizeSp.sp,
-                                lineHeight = (fontSizeSp * 1.7f).sp,
+                                lineHeight = (fontSizeSp * lineSpacing.coerceIn(1.4f, 2.1f)).sp,
                                 fontFamily = if (useSerif) FontFamily.Serif else FontFamily.SansSerif
                             )
                         }
@@ -346,6 +399,15 @@ fun ReaderScreen(
                                 modifier = Modifier.weight(1f),
                                 onClick = { onNavigateChapter(article.prevUrl) }
                             )
+                            ChapterNavButton(
+                                label = "Mục lục",
+                                icon = VpIcons.BookOpen,
+                                iconFirst = true,
+                                enabled = !isLoadingChapter,
+                                theme = theme,
+                                modifier = Modifier.weight(0.85f),
+                                onClick = onOpenToc
+                            )
                             val nextReady = article.nextUrl.isNotBlank() && preloadedNextUrl == article.nextUrl
                             ChapterNavButton(
                                 label = if (isLoadingChapter) "Đang nạp..."
@@ -364,7 +426,7 @@ fun ReaderScreen(
             }
 
             // Quiet bottom-right page % when bars are hidden
-            if (!barsVisible && !isPolishing && !isLoadingChapter) {
+            if (!effectiveBarsVisible && !isPolishing && !isLoadingChapter) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -383,7 +445,7 @@ fun ReaderScreen(
 
             // Slim borderless Top Bar (Apple Books / Kindle calm)
             AnimatedVisibility(
-                visible = barsVisible || isPolishing || isLoadingChapter,
+                visible = effectiveBarsVisible || isPolishing || isLoadingChapter,
                 enter = slideInVertically(animationSpec = barAnimSpec) { -it } + fadeIn(animationSpec = fadeAnimSpec),
                 exit = slideOutVertically(animationSpec = barAnimSpec) { -it } + fadeOut(animationSpec = fadeAnimSpec),
                 modifier = Modifier.align(Alignment.TopCenter)
@@ -423,7 +485,25 @@ fun ReaderScreen(
                             modifier = Modifier.weight(1f)
                         )
 
-                        // ONE soft rounded-full AI pill (borderless)
+                        // Bookmark toggle button right beside AI pill
+                        val bookmarkTint = if (isBookmarked) {
+                            if (theme.isLight) Color(0xFFB87A00) else VpColors.StarGold
+                        } else {
+                            theme.fg
+                        }
+                        IconButton(
+                            onClick = onToggleBookmark,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isBookmarked) VpIcons.StarFilled else VpIcons.StarOutline,
+                                contentDescription = if (isBookmarked) "Bỏ lưu dấu trang" else "Lưu dấu trang",
+                                tint = bookmarkTint,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        // ONE soft rounded-full AI pill
                         val pillLabel = when {
                             isPolishing -> "Dừng"
                             article.polishedParagraphs != null && useAiPolish -> "AI"
@@ -443,6 +523,11 @@ fun ReaderScreen(
                                 .defaultMinSize(minHeight = 36.dp)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(if (pillActive) theme.accentBg else theme.bg)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (pillActive) theme.accent.copy(alpha = 0.45f) else theme.border,
+                                    shape = RoundedCornerShape(18.dp)
+                                )
                                 .semantics {
                                     role = Role.Button
                                     contentDescription = pillLabel
@@ -501,9 +586,9 @@ fun ReaderScreen(
                 }
             }
 
-            // Slim borderless single-row Bottom Bar (4 calm actions)
+            // Slim borderless single-row Bottom Bar (4 calm actions: Trước, Nghe, Menu, Sau)
             AnimatedVisibility(
-                visible = barsVisible,
+                visible = effectiveBarsVisible,
                 enter = slideInVertically(animationSpec = barAnimSpec) { it } + fadeIn(animationSpec = fadeAnimSpec),
                 exit = slideOutVertically(animationSpec = barAnimSpec) { it } + fadeOut(animationSpec = fadeAnimSpec),
                 modifier = Modifier.align(Alignment.BottomCenter)
@@ -529,7 +614,10 @@ fun ReaderScreen(
                                 color = theme.accent,
                                 fontWeight = FontWeight.Medium
                             )
-                            TextButton(onClick = onStopSpeak) {
+                            TextButton(
+                                onClick = onStopSpeak,
+                                colors = ButtonDefaults.textButtonColors(contentColor = theme.fg)
+                            ) {
                                 Text("Dừng nghe", fontSize = 12.sp, color = theme.fg)
                             }
                         }
@@ -541,38 +629,35 @@ fun ReaderScreen(
                             .height(62.dp)
                             .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceAround
+                        horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
+                        ReaderBottomAction(
+                            label = "Trước",
+                            icon = VpIcons.ChevronLeft,
+                            active = false,
+                            enabled = article.prevUrl.isNotBlank() && !isLoadingChapter,
+                            theme = theme,
+                            contentDesc = "Chương trước",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onNavigateChapter(article.prevUrl) }
+                        )
                         ReaderBottomAction(
                             label = if (ttsState.isPlaying) "Tạm dừng" else "Nghe",
                             icon = if (ttsState.isPlaying) VpIcons.Pause else VpIcons.Play,
                             active = isSpeakingHere,
                             enabled = true,
                             theme = theme,
+                            modifier = Modifier.weight(1f),
                             onClick = { onToggleSpeak(speakingIndex.coerceAtLeast(0)) }
                         )
                         ReaderBottomAction(
-                            label = "Song ngữ",
-                            icon = VpIcons.Translate,
-                            active = bilingualMode,
+                            label = "Menu",
+                            icon = VpIcons.Tune,
+                            active = showSettingsSheet,
                             enabled = true,
                             theme = theme,
-                            onClick = onToggleBilingual
-                        )
-                        ReaderTextAction(
-                            glyph = "pīn",
-                            label = "Pinyin",
-                            active = showPinyin,
-                            theme = theme,
-                            contentDesc = if (showPinyin) "Tắt Pinyin" else "Bật Pinyin",
-                            onClick = onTogglePinyin
-                        )
-                        ReaderTextAction(
-                            glyph = "Aa",
-                            label = "Hiển thị",
-                            active = showSettingsSheet,
-                            theme = theme,
-                            contentDesc = "Cỡ chữ và màu nền",
+                            contentDesc = "Mở menu cài đặt, hiển thị, song ngữ và Pinyin",
+                            modifier = Modifier.weight(1f),
                             onClick = { showSettingsSheet = true }
                         )
                         ReaderBottomAction(
@@ -581,6 +666,8 @@ fun ReaderScreen(
                             active = false,
                             enabled = article.nextUrl.isNotBlank() && !isLoadingChapter,
                             theme = theme,
+                            contentDesc = "Chương sau",
+                            modifier = Modifier.weight(1f),
                             onClick = { onNavigateChapter(article.nextUrl) }
                         )
                     }
@@ -593,10 +680,14 @@ fun ReaderScreen(
         ReaderSettingsSheet(
             theme = theme,
             fontSizeSp = fontSizeSp,
+            pinyinFontSizeSp = safePinyinSp,
+            hanziFontSizeSp = safeHanziSp,
+            lineSpacing = lineSpacing,
             useSerif = useSerif,
             ttsState = ttsState,
             bilingualMode = bilingualMode,
             showPinyin = showPinyin,
+            keepBarsPinned = keepBarsPinned,
             volumeScrollEnabled = volumeScrollEnabled,
             hasAiResult = article.polishedParagraphs != null,
             nerCount = nerCount,
@@ -612,18 +703,26 @@ fun ReaderScreen(
             },
             onDecreaseFont = onDecreaseFont,
             onIncreaseFont = onIncreaseFont,
+            onDecreasePinyinFont = onDecreasePinyinFont,
+            onIncreasePinyinFont = onIncreasePinyinFont,
+            onDecreaseHanziFont = onDecreaseHanziFont,
+            onIncreaseHanziFont = onIncreaseHanziFont,
+            onSelectLineSpacing = onSelectLineSpacing,
             onToggleFontFamily = onToggleFontFamily,
             onCycleSpeechRate = onCycleSpeechRate,
             onCycleSleepTimer = onCycleSleepTimer,
             onToggleBilingual = onToggleBilingual,
             onTogglePinyin = onTogglePinyin,
+            onToggleKeepBarsPinned = onToggleKeepBarsPinned,
             onToggleVolumeScroll = onToggleVolumeScroll,
+            onOpenLibrary = onOpenLibrary,
             onOpenAutoNer = onOpenAutoNer,
             onRepolishAi = {
                 showSettingsSheet = false
                 onRequestAiPolish()
             }
         )
+    }
     }
 }
 
@@ -634,34 +733,38 @@ private fun ReaderBottomAction(
     active: Boolean,
     enabled: Boolean,
     theme: ReaderTheme,
+    contentDesc: String = label,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val tint = when {
-        !enabled -> theme.sub
+        !enabled -> theme.sub.copy(alpha = 0.45f)
         active -> theme.accent
         else -> theme.fg
     }
     Column(
-        modifier = Modifier
-            .defaultMinSize(minWidth = 56.dp, minHeight = 48.dp)
+        modifier = modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .semantics {
                 role = Role.Button
                 selected = active
-                contentDescription = label
+                contentDescription = contentDesc
             }
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+            .padding(horizontal = 2.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
     ) {
-        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
         Text(
             text = label,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
             color = tint,
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -673,12 +776,13 @@ private fun ReaderTextAction(
     active: Boolean,
     theme: ReaderTheme,
     contentDesc: String = label,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val tint = if (active) theme.accent else theme.fg
     Column(
-        modifier = Modifier
-            .defaultMinSize(minWidth = 56.dp, minHeight = 48.dp)
+        modifier = modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .semantics {
                 role = Role.Button
@@ -686,24 +790,71 @@ private fun ReaderTextAction(
                 contentDescription = contentDesc
             }
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .padding(horizontal = 2.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically)
     ) {
         Text(
             text = glyph,
-            fontSize = 16.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Serif,
-            color = tint
+            color = tint,
+            maxLines = 1,
+            softWrap = false
         )
         Text(
             text = label,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
             color = tint,
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun ChapterQuickChip(
+    label: String,
+    icon: ImageVector,
+    iconFirst: Boolean,
+    enabled: Boolean,
+    theme: ReaderTheme,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val fgColor = if (enabled) theme.fg else theme.sub.copy(alpha = 0.45f)
+    Row(
+        modifier = modifier
+            .defaultMinSize(minHeight = 38.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(theme.surface)
+            .border(1.dp, theme.border, RoundedCornerShape(12.dp))
+            .semantics {
+                role = Role.Button
+                contentDescription = label
+            }
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+    ) {
+        if (iconFirst) {
+            Icon(icon, contentDescription = null, tint = fgColor, modifier = Modifier.size(16.dp))
+        }
+        Text(
+            text = label,
+            color = fgColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (!iconFirst) {
+            Icon(icon, contentDescription = null, tint = fgColor, modifier = Modifier.size(16.dp))
+        }
     }
 }
 
@@ -723,6 +874,7 @@ private fun ChapterNavButton(
             .defaultMinSize(minHeight = 48.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(theme.surface)
+            .border(1.dp, theme.border, RoundedCornerShape(14.dp))
             .semantics {
                 role = Role.Button
                 contentDescription = label

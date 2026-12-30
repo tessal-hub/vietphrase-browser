@@ -1,5 +1,15 @@
 [
   {
+    "name": "Qidian",
+    "hostPatterns": ["m.qidian.com", "qidian.com", "read.qidian.com", "vipreader.qidian.com"],
+    "titleSelector": "h1.title, .title, h1",
+    "contentSelector": "main.content, main[id^='c-'], #chaptercontent, .read-content, .content",
+    "removeSelectors": [".nav-btn-group", "#r-recommends", ".chapter-end"],
+    "prevSelector": "a.prev, a[data-eid='qd_R108']",
+    "nextSelector": ".nav-btn-group a.nav-btn, a.next, a[data-eid='qd_R109']",
+    "extraCss": ".app-download, .download-bar, [data-is_daoliu='1'], [data-showeid='mqd_gototheapp'], [data-type='dl'] { display: none !important; }"
+  },
+  {
     "name": "Czbooks",
     "hostPatterns": ["czbooks.net"],
     "titleSelector": ".title, h1",

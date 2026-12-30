@@ -50,6 +50,15 @@ jobs:
           else
             echo "::warning::KEYSTORE_BASE64 secret not set — falling back to debug signing. OTA installs will fail to update if the debug key differs."
           fi
+      - name: Fetch llama.cpp (pinned) for offline AI engine
+        run: |
+          LLAMA_SHA=e7cf044795a45a80a7882f2399a462ab7135e521
+          mkdir -p app/src/main/cpp/third_party/llama.cpp
+          cd app/src/main/cpp/third_party/llama.cpp
+          git init -q
+          git remote add origin https://github.com/ggml-org/llama.cpp.git
+          git fetch --depth 1 origin "$LLAMA_SHA"
+          git checkout -q FETCH_HEAD
       - name: Fetch full dictionary pack for full flavor
         run: |
           mkdir -p app/src/full/assets/dict
@@ -57,6 +66,15 @@ jobs:
             https://github.com/tessal-hub/vietphrase-browser/releases/download/dict-pack-v5/full_pack.zip
       - name: Test & build signed release APKs
         run: gradle testLiteDebugUnitTest assembleLiteRelease assembleFullRelease --no-daemon
+      - name: Verify llama native lib is packaged in both APKs
+        run: |
+          for apk in app/build/outputs/apk/lite/release/app-lite-release.apk app/build/outputs/apk/full/release/app-full-release.apk; do
+            if ! unzip -l "$apk" | grep -q 'lib/arm64-v8a/libvp_llama.so'; then
+              echo "::error::libvp_llama.so missing in $apk"
+              exit 1
+            fi
+          done
+          echo "libvp_llama.so present in both release APKs"
       - name: Rename assets & checksum
         run: |
           TAG="${GITHUB_REF_NAME}"

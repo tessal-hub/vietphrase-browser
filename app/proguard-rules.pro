@@ -25,6 +25,12 @@
 # Keep data models & Room/SQLite persistence classes
 -keep class com.vietphrase.browser.data.** { *; }
 
+# R8 VerifyError workaround: outlining MainActivity's many Compose synthetic
+# lambda accessors produced an invalid method (type Reference used as int).
+# Keep the activity and its inner classes un-obfuscated/un-outlined.
+-keep class com.vietphrase.browser.MainActivity { *; }
+-keep class com.vietphrase.browser.MainActivity$* { *; }
+
 # Keep foreground TTS service & ViewModel
 -keep class com.vietphrase.browser.service.TtsPlaybackService { *; }
 -keep class com.vietphrase.browser.BrowserViewModel {

@@ -58,6 +58,33 @@
     var origTitle = null;
     var lastOutTitle = null;
     var observer = null;
+    var botCheckLatched = false;
+
+    // Bot-check / captcha pages (Cloudflare Turnstile, 69shuba slider, reCAPTCHA):
+    // converting text or applying CSS here breaks the verification widget and can
+    // lock the user in retry loops, while a plain browser passes on first attempt.
+    // Latch once detected and leave the page completely untouched.
+    function isBotCheckPage() {
+        if (botCheckLatched) return true;
+        try {
+            var hit = !!document.querySelector(
+                '.cf-turnstile, .g-recaptcha, .h-captcha, iframe[src*="challenges.cloudflare.com"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"]'
+            );
+            if (!hit) {
+                var t = (document.title || "").toLowerCase();
+                hit = t.indexOf("just a moment") >= 0 || t.indexOf("human verification") >= 0;
+            }
+            if (!hit && document.body) {
+                var bt = (document.body.innerText || "").slice(0, 3000);
+                hit = bt.indexOf("人机身份验证") >= 0 || bt.indexOf("拖动滑块") >= 0 ||
+                      bt.indexOf("Please complete human verification") >= 0;
+            }
+            if (hit) botCheckLatched = true;
+            return hit;
+        } catch (_) {
+            return false;
+        }
+    }
     var listenerBound = false;
 
     function shouldSkipElement(el) {
@@ -525,6 +552,12 @@
         if (!state.enabled) {
             pendingNodes.clear();
             pendingMeta = false;
+            return;
+        }
+        if (isBotCheckPage()) {
+            pendingNodes.clear();
+            pendingMeta = false;
+            if (trackedNodes.size) restoreOriginal();
             return;
         }
 
@@ -1048,6 +1081,7 @@
     }
 
     function boot() {
+        if (isBotCheckPage()) return;
         bindNativeListener();
         applyUnlockSelection();
         applyAdblockCss(state.adblock);
@@ -1064,6 +1098,13 @@
     window.__vpControl = {
         setConfig: function (cfg) {
             if (!cfg) return;
+            if (isBotCheckPage()) {
+                if (typeof cfg.enabled === "boolean") state.enabled = cfg.enabled;
+                if (typeof cfg.mode === "string") state.mode = cfg.mode;
+                if (typeof cfg.theme === "string") state.theme = cfg.theme;
+                if (typeof cfg.adblock === "boolean") state.adblock = cfg.adblock;
+                return;
+            }
             var prevEnabled = state.enabled;
             var prevMode = state.mode;
             if (typeof cfg.enabled === "boolean") state.enabled = cfg.enabled;
@@ -1078,12 +1119,15 @@
             }
         },
         reconvertAll: function () {
+            if (isBotCheckPage()) return;
             reconvertAll();
         },
         applyCosmetic: function () {
+            if (isBotCheckPage()) return;
             applyAdblockCss(state.adblock);
         },
         rescanNow: function () {
+            if (isBotCheckPage()) return;
             applyUnlockSelection();
             if (document.body) scanSubtree(document.body);
             if (state.enabled) flushQueue();

@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Message
 import android.os.SystemClock
 import android.util.Log
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -81,7 +82,13 @@ class WebViewConvertBridge(
         settings.setSupportMultipleWindows(true)
         settings.javaScriptCanOpenWindowsAutomatically = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-        settings.userAgentString = if (initialState.desktopMode) DESKTOP_UA else MOBILE_UA
+        // Mobile keeps the system WebView UA (matches the real Chromium fingerprint);
+        // a hard-coded UA string makes bot checks (Turnstile/slider) far stricter.
+        settings.userAgentString =
+            if (initialState.desktopMode) DESKTOP_UA else WebSettings.getDefaultUserAgent(context)
+        // Turnstile/reCAPTCHA iframes need third-party cookies to complete verification.
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
         applyWebViewDarkSetting(webView, initialState.theme)
 
@@ -411,7 +418,8 @@ class WebViewConvertBridge(
     }
 
     fun applyUserAgent(webView: WebView, desktopMode: Boolean) {
-        webView.settings.userAgentString = if (desktopMode) DESKTOP_UA else MOBILE_UA
+        webView.settings.userAgentString =
+            if (desktopMode) DESKTOP_UA else WebSettings.getDefaultUserAgent(context)
         webView.reload()
     }
 

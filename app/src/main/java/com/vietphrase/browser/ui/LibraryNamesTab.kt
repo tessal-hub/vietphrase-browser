@@ -44,6 +44,7 @@ import com.vietphrase.browser.data.GlobalOverrideEntry
 import com.vietphrase.browser.data.StoryNameEntry
 import com.vietphrase.browser.data.StoryProfile
 import com.vietphrase.browser.engine.NerCandidate
+import com.vietphrase.browser.engine.ReverseDictionary
 import com.vietphrase.browser.engine.ReverseHit
 import kotlinx.coroutines.launch
 
@@ -67,6 +68,8 @@ internal fun LibraryNamesTab(
     var showGlobal by remember { mutableStateOf(false) }
     var zhInput by remember { mutableStateOf("") }
     var viInput by remember { mutableStateOf("") }
+    var nameFilter by remember { mutableStateOf("") }
+    var editingZh by remember(showGlobal) { mutableStateOf<String?>(null) }
     var editingMeta by remember { mutableStateOf(false) }
     var metaTitle by remember(activeProfile?.id) { mutableStateOf(activeProfile?.title ?: "") }
     var metaPrefix by remember(activeProfile?.id) { mutableStateOf(activeProfile?.urlPrefix ?: "") }
@@ -259,6 +262,14 @@ internal fun LibraryNamesTab(
             )
         }
 
+        OutlinedTextField(
+            value = nameFilter,
+            onValueChange = { nameFilter = it },
+            label = { Text("Lọc tên đã lưu (Trung/Việt, gõ không dấu cũng được)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -283,38 +294,38 @@ internal fun LibraryNamesTab(
                     if (zhInput.isNotBlank() && viInput.isNotBlank()) {
                         if (showGlobal) onAddGlobalOverride(zhInput.trim(), viInput.trim())
                         else onAddStoryName(zhInput.trim(), viInput.trim())
+                        editingZh = null
                         zhInput = ""
                         viInput = ""
                     }
                 }
-            ) { Text("Thêm") }
+            ) { Text(if (editingZh != null) "Lưu sửa" else "Thêm") }
+            if (editingZh != null) {
+                TextButton(
+                    onClick = {
+                        editingZh = null
+                        zhInput = ""
+                        viInput = ""
+                    }
+                ) { Text("Hủy sửa", fontSize = 12.sp) }
+            }
         }
 
         HorizontalDivider()
 
         if (!showGlobal) {
+            val filteredStoryNames = storyNames.filter {
+                ReverseDictionary.matchesQuery(it.zhKey, it.viValue, nameFilter)
+            }
             if (storyNames.isEmpty()) {
                 Text(
                     text = "Chưa có Name riêng cho truyện này. Bôi đen chữ trên web hoặc nhấn giữ đoạn trong chế độ Đọc.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(storyNames, key = { it.id }) { entry ->
-                        LibraryNameRow(entry.zhKey, entry.viValue) { onDeleteStoryName(entry.zhKey) }
-                    }
-                }
-            }
-        } else {
-            if (globalOverrides.isEmpty()) {
+            } else if (filteredStoryNames.isEmpty()) {
                 Text(
-                    text = "Chưa có từ sửa chung nào.",
+                    text = "Không có Name khớp bộ lọc.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -325,8 +336,54 @@ internal fun LibraryNamesTab(
                         .weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(globalOverrides, key = { it.id }) { entry ->
-                        LibraryNameRow(entry.zhKey, entry.viValue) { onDeleteGlobalOverride(entry.zhKey) }
+                    items(filteredStoryNames, key = { it.id }) { entry ->
+                        LibraryNameRow(
+                            zh = entry.zhKey,
+                            vi = entry.viValue,
+                            onDelete = { onDeleteStoryName(entry.zhKey) },
+                            onClick = {
+                                editingZh = entry.zhKey
+                                zhInput = entry.zhKey
+                                viInput = entry.viValue
+                            }
+                        )
+                    }
+                }
+            }
+        } else {
+            val filteredGlobalOverrides = globalOverrides.filter {
+                ReverseDictionary.matchesQuery(it.zhKey, it.viValue, nameFilter)
+            }
+            if (globalOverrides.isEmpty()) {
+                Text(
+                    text = "Chưa có từ sửa chung nào.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (filteredGlobalOverrides.isEmpty()) {
+                Text(
+                    text = "Không có từ sửa chung khớp bộ lọc.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(filteredGlobalOverrides, key = { it.id }) { entry ->
+                        LibraryNameRow(
+                            zh = entry.zhKey,
+                            vi = entry.viValue,
+                            onDelete = { onDeleteGlobalOverride(entry.zhKey) },
+                            onClick = {
+                                editingZh = entry.zhKey
+                                zhInput = entry.zhKey
+                                viInput = entry.viValue
+                            }
+                        )
                     }
                 }
             }
@@ -407,12 +464,13 @@ internal fun LibraryNamesTab(
 }
 
 @Composable
-private fun LibraryNameRow(zh: String, vi: String, onDelete: () -> Unit) {
+private fun LibraryNameRow(zh: String, vi: String, onDelete: () -> Unit, onClick: () -> Unit = {}) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable { onClick() }
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween

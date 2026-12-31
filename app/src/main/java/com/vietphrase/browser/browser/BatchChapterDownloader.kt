@@ -104,6 +104,7 @@ object BatchChapterDownloader {
         engine: NativeVietPhraseEngine,
         modeFlags: Int = ConvertMode.DEFAULT_V2,
         cancelFlag: AtomicBoolean = AtomicBoolean(false),
+        rule: SiteRule? = null,
         onProgress: suspend (BatchDownloadProgress) -> Unit = {}
     ): List<OfflineChapter> = withContext(Dispatchers.IO) {
         if (startUrl.isBlank() || maxChapters <= 0) return@withContext emptyList()
@@ -113,7 +114,7 @@ object BatchChapterDownloader {
 
         while (results.size < maxChapters && nextUrl.isNotBlank() && !cancelFlag.get()) {
             if (!visited.add(nextUrl)) break
-            val raw = ChapterPreloader.fetchAndExtract(context, nextUrl) ?: break
+            val raw = ChapterPreloader.fetchAndExtract(context, nextUrl, rule) ?: break
             val cleanOrig = ReaderTextCleaner.filterJunkParagraphs(raw.origParagraphs) {
                 engine.toSimplified(it)
             }

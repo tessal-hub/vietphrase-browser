@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.URLEncoder
 import java.security.MessageDigest
 
 class BrowserRepository(context: Context) {
@@ -20,6 +21,10 @@ class BrowserRepository(context: Context) {
     companion object {
         private const val MAX_HISTORY = 500
         private const val MAX_POLISH_CACHE = 200
+
+        /** Default web search (DuckDuckGo HTML: server-rendered results, works well in WebView, no Bing). */
+        fun buildSearchUrl(query: String): String =
+            "https://html.duckduckgo.com/html/?q=" + URLEncoder.encode(query.trim(), "UTF-8")
 
         fun computePolishCacheKey(url: String, presetId: String, joinedOrig: String): String {
             val md = MessageDigest.getInstance("SHA-256")

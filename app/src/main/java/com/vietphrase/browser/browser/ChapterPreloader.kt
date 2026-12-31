@@ -151,23 +151,46 @@ object ChapterPreloader {
         return null
     }
 
-    suspend fun fetchAndExtract(context: Context, urlStr: String): PreloadedChapterRaw? =
-        withContext(Dispatchers.IO) {
-            if (urlStr.isBlank() || urlStr.startsWith("javascript:")) return@withContext null
-            try {
-                val html = if (urlStr.startsWith("https://appassets.androidplatform.net/assets/")) {
-                    val assetPath = urlStr.removePrefix("https://appassets.androidplatform.net/assets/")
-                        .substringBefore('#')
-                        .substringBefore('?')
-                    context.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
-                } else {
-                    fetchHtmlWithCharset(urlStr) ?: return@withContext null
-                }
-                extractFromHtml(html, urlStr)
-            } catch (_: Throwable) {
-                null
+    private val SHUBA_HOSTS = listOf("69shuba.com", "69yuedu.net", "69shuba.cx", "69shuba.pro")
+
+    /** Alternate mirror hosts for the 69shuba family (same path/query), empty for other sites. */
+    internal fun mirrorCandidates(urlStr: String): List<String> {
+        val u = runCatching { URL(urlStr) }.getOrNull() ?: return emptyList()
+        val host = u.host.lowercase(Locale.ROOT).removePrefix("www.")
+        val bare = SHUBA_HOSTS.firstOrNull { host == it || host.endsWith(".$it") } ?: return emptyList()
+        val suffix = u.path.orEmpty() + if (u.query != null) "?${u.query}" else ""
+        return SHUBA_HOSTS.filter { it != bare }.map { "${u.protocol}://$it$suffix" }
+    }
+
+    suspend fun fetchAndExtract(
+        context: Context,
+        urlStr: String,
+        rule: SiteRule? = null
+    ): PreloadedChapterRaw? = withContext(Dispatchers.IO) {
+        fetchAndExtractOnce(context, urlStr, rule)
+            ?: mirrorCandidates(urlStr).firstNotNullOfOrNull { fetchAndExtractOnce(context, it, rule) }
+    }
+
+    private fun fetchAndExtractOnce(
+        context: Context,
+        urlStr: String,
+        rule: SiteRule?
+    ): PreloadedChapterRaw? {
+        if (urlStr.isBlank() || urlStr.startsWith("javascript:")) return null
+        return try {
+            val html = if (urlStr.startsWith("https://appassets.androidplatform.net/assets/")) {
+                val assetPath = urlStr.removePrefix("https://appassets.androidplatform.net/assets/")
+                    .substringBefore('#')
+                    .substringBefore('?')
+                context.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } else {
+                fetchHtmlWithCharset(urlStr) ?: return null
             }
+            extractFromHtmlInternal(html, urlStr, rule) { cleanText(it) }
+        } catch (_: Throwable) {
+            null
         }
+    }
 
     private fun fetchHtmlWithCharset(urlStr: String): String? {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
@@ -229,16 +252,29 @@ object ChapterPreloader {
         }
     }
 
-    private fun extractFromHtml(rawHtml: String, pageUrl: String): PreloadedChapterRaw? {
+    private fun extractFromHtml(rawHtml: String, pageUrl: String): PreloadedChapterRaw? =
+        extractFromHtmlInternal(rawHtml, pageUrl, null) { cleanText(it) }
+
+    internal fun extractFromHtmlInternal(
+        rawHtml: String,
+        pageUrl: String,
+        rule: SiteRule?,
+        clean: (String) -> String
+    ): PreloadedChapterRaw? {
         // Extract title before stripping <head>
         var titleOrig = ""
+        if (rule != null) {
+            extractBySimpleSelector(rawHtml, rule.titleSelector) { clean(it) }
+                ?.takeIf { it.isNotBlank() }
+                ?.let { titleOrig = it }
+        }
         val h1m = H1_REGEX.matcher(rawHtml)
-        if (h1m.find()) {
-            titleOrig = cleanText(h1m.group(1) ?: "")
+        if (titleOrig.isBlank() && h1m.find()) {
+            titleOrig = clean(h1m.group(1) ?: "")
         }
         if (titleOrig.isBlank()) {
             val tm = TITLE_REGEX.matcher(rawHtml)
-            if (tm.find()) titleOrig = cleanText(tm.group(1) ?: "")
+            if (tm.find()) titleOrig = clean(tm.group(1) ?: "")
         }
 
         // Extract prev/next links before stripping containers
@@ -253,10 +289,18 @@ object ChapterPreloader {
                 if (rel == "next" && nextUrl.isEmpty()) nextUrl = resolveUrl(pageUrl, href)
             }
         }
+        if (rule != null) {
+            if (prevUrl.isEmpty() && rule.prevSelector.isNotBlank()) {
+                findRuleNavLink(rawHtml, pageUrl, rule.prevSelector)?.let { prevUrl = it }
+            }
+            if (nextUrl.isEmpty() && rule.nextSelector.isNotBlank()) {
+                findRuleNavLink(rawHtml, pageUrl, rule.nextSelector)?.let { nextUrl = it }
+            }
+        }
         val lm = LINK_REGEX.matcher(rawHtml)
         while (lm.find()) {
             val rawHref = (lm.group(1) ?: "").trim()
-            val label = cleanText(lm.group(2) ?: "").lowercase(Locale.ROOT)
+            val label = clean(lm.group(2) ?: "").lowercase(Locale.ROOT)
             if (rawHref.isEmpty() || rawHref.startsWith("javascript:")) continue
             val resolved = resolveUrl(pageUrl, rawHref)
             if (prevUrl.isEmpty() && (
@@ -302,12 +346,13 @@ object ChapterPreloader {
             }
         }
 
-        val cleaned = SCRIPT_STYLE_REGEX.matcher(rawHtml).replaceAll(" ")
-        val contentHtml = extractContentRegion(cleaned)
+        val stripped = SCRIPT_STYLE_REGEX.matcher(rawHtml).replaceAll(" ")
+        val cleaned = rule?.removeSelectors?.fold(stripped) { acc, sel -> stripElements(acc, sel) } ?: stripped
+        val contentHtml = sliceRuleContent(cleaned, rule) ?: extractContentRegion(cleaned)
         val rawBlocks = BLOCK_SPLIT_REGEX.split(contentHtml)
         val paragraphs = ArrayList<String>(rawBlocks.size)
         for (b in rawBlocks) {
-            val txt = cleanText(b)
+            val txt = clean(b)
             if (txt.length >= 2) {
                 paragraphs.add(txt)
             }
@@ -337,6 +382,130 @@ object ChapterPreloader {
             }
         }
         return html
+    }
+
+    // ---- Minimal CSS-subset support for SiteRule selectors (tag/.class/#id/descendant) ----
+    // shortcut: nested same-tag elements may truncate on strip; good enough for ad blocks.
+
+    private data class SimpleCompound(val tag: String?, val classToken: String?, val idToken: String?)
+
+    private fun parseSimpleCompound(compound: String): SimpleCompound {
+        val c = compound.substringBefore(':')
+        val tag = Regex("^[a-zA-Z][a-zA-Z0-9]*").find(c)?.value?.lowercase(Locale.ROOT)
+        val classToken = Regex("""\.([a-zA-Z0-9_-]+)""").find(c)?.groupValues?.get(1)
+        val idToken = Regex("""#([a-zA-Z0-9_-]+)""").find(c)?.groupValues?.get(1)
+        return SimpleCompound(tag, classToken, idToken)
+    }
+
+    private fun compoundCondition(comp: SimpleCompound): String? = when {
+        comp.classToken != null ->
+            "class\\s*=\\s*\"[^\"]*\\b${Regex.escape(comp.classToken)}\\b[^\"]*\""
+        comp.idToken != null -> "id\\s*=\\s*\"${Regex.escape(comp.idToken)}\""
+        else -> ""
+    }
+
+    internal fun extractBySimpleSelector(
+        html: String,
+        selector: String,
+        clean: (String) -> String
+    ): String? {
+        for (alt in selector.split(',')) {
+            val compounds = alt.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (compounds.isEmpty()) continue
+            val scoped = if (compounds.size > 1) scopeToSelector(html, compounds.first()) else html
+            val comp = parseSimpleCompound(compounds.last())
+            val cond = compoundCondition(comp) ?: continue
+            val tag = comp.tag ?: "[a-zA-Z][a-zA-Z0-9]*"
+            val regex = runCatching {
+                Regex("(?s)<($tag)\\b[^>]*?$cond[^>]*>(.*?)</\\1\\s*>", setOf(RegexOption.IGNORE_CASE))
+            }.getOrNull() ?: continue
+            val text = regex.find(scoped)?.let { clean(it.groupValues[2]) }
+            if (!text.isNullOrBlank()) return text
+        }
+        return null
+    }
+
+    internal fun stripElements(html: String, selector: String): String {
+        var out = html
+        for (alt in selector.split(',')) {
+            val compounds = alt.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (compounds.isEmpty()) continue
+            val comp = parseSimpleCompound(compounds.last())
+            val cond = compoundCondition(comp) ?: continue
+            val tag = comp.tag ?: "[a-zA-Z][a-zA-Z0-9]*"
+            val regex = runCatching {
+                Regex("(?s)<($tag)\\b[^>]*?$cond[^>]*?(?:/>|>.*?</\\1\\s*>)", setOf(RegexOption.IGNORE_CASE))
+            }.getOrNull() ?: continue
+            out = regex.replace(out, " ")
+        }
+        return out
+    }
+
+    private fun navContainerToken(selector: String): String? {
+        val firstCompound = selector.split(',').firstOrNull()?.trim()
+            ?.split(Regex("\\s+"))?.firstOrNull() ?: return null
+        val parsed = parseSimpleCompound(firstCompound)
+        return parsed.classToken ?: parsed.idToken
+    }
+
+    internal fun sliceRuleContent(html: String, rule: SiteRule?): String? {
+        if (rule == null || rule.contentSelector.isBlank()) return null
+        for (alt in rule.contentSelector.split(',')) {
+            val compounds = alt.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (compounds.isEmpty()) continue
+            val comp = parseSimpleCompound(compounds.last())
+            val token = comp.classToken ?: comp.idToken
+            val idx = when {
+                token != null -> html.indexOf(token)
+                comp.tag != null -> Regex("<${comp.tag}\\b", RegexOption.IGNORE_CASE).find(html)?.range?.first ?: -1
+                else -> -1
+            }
+            if (idx < 0) continue
+            var slice = html.substring(idx)
+            // Cut trailing prev/next nav container (e.g. ".page1 ...") when it follows the content.
+            listOfNotNull(navContainerToken(rule.prevSelector), navContainerToken(rule.nextSelector))
+                .forEach { t ->
+                    val cut = slice.indexOf(t)
+                    if (cut > 40) slice = slice.substring(0, cut)
+                }
+            if (slice.length > 80) return slice
+        }
+        return null
+    }
+
+    internal fun findRuleNavLink(html: String, pageUrl: String, selector: String): String? {
+        for (alt in selector.split(',')) {
+            val trimmed = alt.trim()
+            if (trimmed.isEmpty()) continue
+            val compounds = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (compounds.isEmpty()) continue
+            val last = parseSimpleCompound(compounds.last())
+            val containerToken = if (compounds.size > 1) {
+                parseSimpleCompound(compounds.first()).let { it.classToken ?: it.idToken }
+            } else null
+            val containerIdx = containerToken?.let { html.indexOf(it) } ?: -1
+            val anchors = ArrayList<String>()
+            val m = LINK_REGEX.matcher(html)
+            while (m.find()) {
+                val href = (m.group(1) ?: "").trim()
+                if (href.isEmpty() || href.startsWith("javascript:")) continue
+                val openTag = m.group(0).substringBefore(">")
+                val matches = when {
+                    last.classToken != null ->
+                        Regex("class\\s*=\\s*\"[^\"]*\\b${Regex.escape(last.classToken)}\\b").containsMatchIn(openTag)
+                    last.idToken != null ->
+                        openTag.contains("id=\"${last.idToken}\"") || openTag.contains("id='${last.idToken}'")
+                    containerToken != null ->
+                        containerIdx >= 0 && m.start() in containerIdx until (containerIdx + 6000)
+                    else -> last.tag == "a"
+                }
+                if (matches) anchors.add(resolveUrl(pageUrl, href))
+            }
+            if (anchors.isNotEmpty()) {
+                return if (trimmed.contains(":last")) anchors.last() else anchors.first()
+            }
+        }
+        return null
     }
 
     private fun cleanText(fragment: String): String {

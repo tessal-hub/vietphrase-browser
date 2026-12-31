@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.nio.charset.Charset
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
 
 enum class DictLayerType(val label: String) {
@@ -40,10 +41,52 @@ object DictionaryManager {
         }
     }
 
+    private val BACKUP_FILES = listOf(
+        "vietphrase.vpd", "global_names.vpd", "phienam.vpd", "luatnhan.txt", "ts_characters.txt",
+        DictionaryBootstrap.NAMES_SOURCE_FILE
+    )
+
+    fun backupDir(dictDir: File): File = File(dictDir, "dict_backup")
+
+    fun hasDictBackup(dictDir: File): Boolean =
+        File(backupDir(dictDir), "latest").listFiles()?.isNotEmpty() == true
+
+    /** Snapshots the current layer files (latest only) before an import overwrites them. */
+    fun backupDictFiles(dictDir: File, onlyNames: Set<String>? = null) {
+        val sources = BACKUP_FILES.filter { onlyNames == null || it in onlyNames }
+            .map { File(dictDir, it) }.filter { it.exists() }
+        if (sources.isEmpty()) return
+        val target = File(backupDir(dictDir), "latest").apply { deleteRecursively(); mkdirs() }
+        sources.forEach { it.copyTo(File(target, it.name), overwrite = true) }
+    }
+
+    fun restoreDictBackup(dictDir: File): Boolean {
+        val src = File(backupDir(dictDir), "latest")
+        if (!src.exists()) return false
+        var any = false
+        src.listFiles()?.forEach { it.copyTo(File(dictDir, it.name), overwrite = true); any = true }
+        return any
+    }
+
+    suspend fun restoreBackup(context: Context, engine: NativeVietPhraseEngine): Boolean =
+        withContext(Dispatchers.IO) {
+            val dictDir = DictionaryBootstrap.dictsDir(context)
+            if (!restoreDictBackup(dictDir)) return@withContext false
+            engine.nativeLoadLayers(
+                File(dictDir, "vietphrase.vpd").absolutePath,
+                File(dictDir, "global_names.vpd").absolutePath,
+                File(dictDir, "phienam.vpd").absolutePath
+            )
+            engine.nativeLoadLuatNhan(File(dictDir, "luatnhan.txt").absolutePath)
+            DictionaryBootstrap.setSourceLabel(context, "Khôi phục từ bản sao lưu trước khi nhập")
+            true
+        }
+
     suspend fun importQuickTranslatorZip(
         context: Context,
         uri: Uri,
         engine: NativeVietPhraseEngine,
+        cancelFlag: AtomicBoolean = AtomicBoolean(false),
         onProgress: (message: String, progress: Float) -> Unit
     ): DictImportSummary = withContext(Dispatchers.IO) {
         val t0 = SystemClock.elapsedRealtime()
@@ -65,6 +108,9 @@ object DictionaryManager {
                 ZipInputStream(rawIn).use { zis ->
                     var entry = zis.nextEntry
                     while (entry != null) {
+                        if (cancelFlag.get()) {
+                            return@withContext DictImportSummary(displayName, emptyList(), 0, SystemClock.elapsedRealtime() - t0, "Đã hủy nhập từ điển")
+                        }
                         if (!entry.isDirectory) {
                             val baseName = entry.name.substringAfterLast('/').substringAfterLast('\\')
                             val lower = baseName.lowercase()
@@ -96,6 +142,19 @@ object DictionaryManager {
             val imported = mutableListOf<String>()
             var totalEntries = 0L
 
+            backupDictFiles(dictDir, buildSet {
+                if (extractedVp.isNotEmpty()) add("vietphrase.vpd")
+                if (extractedNames.isNotEmpty()) {
+                    add("global_names.vpd")
+                    add(DictionaryBootstrap.NAMES_SOURCE_FILE)
+                }
+                if (extractedPa.isNotEmpty()) add("phienam.vpd")
+                if (extractedLn.isNotEmpty()) add("luatnhan.txt")
+            })
+
+            if (cancelFlag.get()) {
+                return@withContext DictImportSummary(displayName, imported, totalEntries, SystemClock.elapsedRealtime() - t0, "Đã hủy nhập từ điển")
+            }
             if (extractedVp.isNotEmpty()) {
                 // Prefer full VietPhrase.txt over VietPhraseOneMeaning.txt when both are present
                 val chosen = extractedVp.firstOrNull { !it.name.lowercase().contains("onemeaning") }
@@ -108,6 +167,9 @@ object DictionaryManager {
                 totalEntries += count
             }
 
+            if (cancelFlag.get()) {
+                return@withContext DictImportSummary(displayName, imported, totalEntries, SystemClock.elapsedRealtime() - t0, "Đã hủy nhập từ điển")
+            }
             if (extractedNames.isNotEmpty()) {
                 onProgress("Đang gộp & biên dịch Names → .vpd...", 0.62f)
                 val mergedNames = File(stageDir, "merged_names.txt")
@@ -115,10 +177,14 @@ object DictionaryManager {
                 val gnVpd = File(dictDir, "global_names.vpd")
                 val count = engine.nativeCompileTxtToVpd(mergedNames.absolutePath, gnVpd.absolutePath, false)
                 if (count < 0) return@withContext DictImportSummary(displayName, imported, totalEntries, SystemClock.elapsedRealtime() - t0, "Lỗi biên dịch Names (code=$count)")
+                runCatching { mergedNames.copyTo(File(dictDir, DictionaryBootstrap.NAMES_SOURCE_FILE), overwrite = true) }
                 imported.add("Names ($count)")
                 totalEntries += count
             }
 
+            if (cancelFlag.get()) {
+                return@withContext DictImportSummary(displayName, imported, totalEntries, SystemClock.elapsedRealtime() - t0, "Đã hủy nhập từ điển")
+            }
             if (extractedPa.isNotEmpty()) {
                 onProgress("Đang biên dịch Phiên Âm → .vpd...", 0.8f)
                 val paVpd = File(dictDir, "phienam.vpd")
@@ -169,6 +235,7 @@ object DictionaryManager {
         uri: Uri,
         layer: DictLayerType,
         engine: NativeVietPhraseEngine,
+        cancelFlag: AtomicBoolean = AtomicBoolean(false),
         onProgress: (message: String, progress: Float) -> Unit
     ): DictImportSummary = withContext(Dispatchers.IO) {
         val t0 = SystemClock.elapsedRealtime()
@@ -182,6 +249,17 @@ object DictionaryManager {
                 tmpTxt.outputStream().use { out -> input.copyTo(out) }
             } ?: return@withContext DictImportSummary(displayName, emptyList(), 0, 0, "Không đọc được file")
 
+            if (cancelFlag.get()) {
+                return@withContext DictImportSummary(displayName, emptyList(), 0, SystemClock.elapsedRealtime() - t0, "Đã hủy nhập từ điển")
+            }
+            backupDictFiles(dictDir, when (layer) {
+                DictLayerType.VIETPHRASE -> setOf("vietphrase.vpd")
+                DictLayerType.GLOBAL_NAMES ->
+                    setOf("global_names.vpd", DictionaryBootstrap.NAMES_SOURCE_FILE)
+                DictLayerType.PHIEN_AM -> setOf("phienam.vpd")
+                DictLayerType.LUAT_NHAN -> setOf("luatnhan.txt")
+            })
+
             val count: Long
             when (layer) {
                 DictLayerType.VIETPHRASE -> {
@@ -193,6 +271,7 @@ object DictionaryManager {
                     onProgress("Đang biên dịch Names → .vpd...", 0.55f)
                     val vpd = File(dictDir, "global_names.vpd")
                     count = engine.nativeCompileTxtToVpd(tmpTxt.absolutePath, vpd.absolutePath, false)
+                    runCatching { tmpTxt.copyTo(File(dictDir, DictionaryBootstrap.NAMES_SOURCE_FILE), overwrite = true) }
                 }
                 DictLayerType.PHIEN_AM -> {
                     onProgress("Đang biên dịch Phiên Âm → .vpd...", 0.55f)

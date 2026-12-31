@@ -3,6 +3,7 @@ package com.vietphrase.browser
 import com.vietphrase.browser.browser.BatchChapterDownloader
 import com.vietphrase.browser.browser.ChapterPreloader
 import com.vietphrase.browser.browser.ReaderTextCleaner
+import com.vietphrase.browser.browser.SiteRule
 import com.vietphrase.browser.browser.SiteRuleRegistry
 import com.vietphrase.browser.data.BrowserRepository
 import com.vietphrase.browser.data.ReadingStatsStore
@@ -11,6 +12,7 @@ import com.vietphrase.browser.engine.AiGenrePreset
 import com.vietphrase.browser.engine.AiPolishConfig
 import com.vietphrase.browser.engine.AutoNerExtractor
 import com.vietphrase.browser.engine.ChapterExporter
+import com.vietphrase.browser.engine.DictionaryManager
 import com.vietphrase.browser.engine.ExportChapter
 import com.vietphrase.browser.engine.LocalAiPolisher
 import com.vietphrase.browser.engine.LocalLlamaEngine
@@ -425,6 +427,90 @@ class CoreUtilsUnitTest {
         assertEquals(2, BatchChapterDownloader.countChaptersInJson("""[{"a":1},{"b":2}]"""))
         assertEquals(0, BatchChapterDownloader.countChaptersInJson("not json"))
         assertEquals(0, BatchChapterDownloader.countChaptersInJson("[]"))
+    }
+
+    @Test
+    fun searchUrl_usesDuckDuckGoNotBing() {
+        val url = BrowserRepository.buildSearchUrl("斗破苍穹 免费阅读")
+        assertTrue(url.startsWith("https://html.duckduckgo.com/html/?q="))
+        assertFalse(url.contains("bing", ignoreCase = true))
+        assertTrue(url.contains("%"))
+    }
+
+    @Test
+    fun reverseDictionary_matchesQueryFiltersNames() {
+        assertTrue(ReverseDictionary.matchesQuery("林动", "Lâm Động", "lam"))
+        assertTrue(ReverseDictionary.matchesQuery("林动", "Lâm Động", "林"))
+        assertTrue(ReverseDictionary.matchesQuery("林动", "Lâm Động", ""))
+        assertFalse(ReverseDictionary.matchesQuery("林动", "Lâm Động", "牧风"))
+    }
+
+    @Test
+    fun chapterPreloader_applies69ShubaRuleAndMirrors() {
+        val html = """
+            <html><head><title>ignored</title></head><body>
+            <div class="txtnav"><h1>第一章 开始</h1><div class="txtad">广告垃圾文案</div><p>林动站在山峰前。</p><p>他有一头黑发。</p></div>
+            <div class="page1"><a href="/txt/123/1.html">上一章</a><a href="/txt/123/3.html">下一章</a></div>
+            </body></html>
+        """.trimIndent()
+        val rule = SiteRule(
+            name = "69Shuba",
+            hostPatterns = listOf("69shuba.com"),
+            titleSelector = ".txtnav h1, h1",
+            contentSelector = ".txtnav",
+            removeSelectors = listOf(".txtad"),
+            prevSelector = ".page1 a:first-child",
+            nextSelector = ".page1 a:last-child"
+        )
+        val clean: (String) -> String = { fragment ->
+            fragment.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim()
+        }
+        val result = ChapterPreloader.extractFromHtmlInternal(
+            html,
+            "https://www.69shuba.com/txt/123/456.html",
+            rule,
+            clean
+        )
+        assertNotNull(result)
+        assertEquals("第一章 开始", result!!.titleOrig)
+        assertTrue(result.origParagraphs.any { it.contains("林动站在山峰前") })
+        assertFalse(result.origParagraphs.any { it.contains("广告垃圾文案") })
+        assertEquals("https://www.69shuba.com/txt/123/1.html", result.prevUrl)
+        assertEquals("https://www.69shuba.com/txt/123/3.html", result.nextUrl)
+
+        val mirrors = ChapterPreloader.mirrorCandidates("https://www.69shuba.com/txt/1/2.html?x=1")
+        assertEquals(3, mirrors.size)
+        assertTrue(mirrors[0].contains("69yuedu.net"))
+        assertTrue(mirrors[1].contains("69shuba.cx"))
+        assertTrue(mirrors[2].contains("69shuba.pro"))
+        assertTrue(ChapterPreloader.mirrorCandidates("https://czbooks.net/n/abc").isEmpty())
+    }
+
+    @Test
+    fun dictionaryManager_backsUpAndRestoresDictFiles() {
+        val dir = java.nio.file.Files.createTempDirectory("vp_dict_backup_test").toFile()
+        try {
+            val vp = File(dir, "vietphrase.vpd").apply { writeText("old-vp") }
+            val gn = File(dir, "global_names.vpd").apply { writeText("old-gn") }
+            assertFalse(DictionaryManager.hasDictBackup(dir))
+            DictionaryManager.backupDictFiles(dir, null)
+            assertTrue(DictionaryManager.hasDictBackup(dir))
+            vp.writeText("new-vp")
+            gn.writeText("new-gn")
+            assertTrue(DictionaryManager.restoreDictBackup(dir))
+            assertEquals("old-vp", vp.readText())
+            assertEquals("old-gn", gn.readText())
+
+            // Selective backup only snapshots the requested layer.
+            gn.writeText("newer-gn")
+            DictionaryManager.backupDictFiles(dir, setOf("vietphrase.vpd"))
+            vp.writeText("newer-vp")
+            assertTrue(DictionaryManager.restoreDictBackup(dir))
+            assertEquals("old-vp", vp.readText())
+            assertEquals("newer-gn", gn.readText())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test

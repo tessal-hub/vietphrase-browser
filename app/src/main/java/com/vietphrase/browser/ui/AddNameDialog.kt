@@ -53,6 +53,7 @@ fun AddNameDialog(
     tokenChips: List<AlignedSpan> = emptyList(),
     defaultGlobalScope: Boolean = false,
     hanVietLookup: (String) -> String = { "" },
+    existingMeaningLookup: (String, Boolean) -> String = { _, _ -> "" },
     onMineAnkiCard: ((wordZh: String, pinyin: String, hanViet: String, meaningVi: String) -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (zhKey: String, viValue: String, saveAsGlobal: Boolean) -> Unit
@@ -254,7 +255,10 @@ fun AddNameDialog(
                 val zhHanViet = remember(zhText) {
                     if (zhText.isNotBlank()) hanVietLookup(zhText) else ""
                 }
-                if (zhPinyin.isNotBlank() || zhHanViet.isNotBlank()) {
+                val existingMeaning = remember(zhText, saveAsGlobal) {
+                    if (zhText.isBlank()) "" else existingMeaningLookup(zhText.trim(), saveAsGlobal)
+                }
+                if (zhPinyin.isNotBlank() || zhHanViet.isNotBlank() || existingMeaning.isNotBlank()) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -277,6 +281,14 @@ fun AddNameDialog(
                                 text = "Hán–Việt: $zhHanViet",
                                 fontSize = 12.sp,
                                 color = colors.onSurfaceVariant
+                            )
+                        }
+                        if (existingMeaning.isNotBlank()) {
+                            Text(
+                                text = "Đã lưu: $existingMeaning (Lưu sẽ ghi đè)",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.primary
                             )
                         }
                     }

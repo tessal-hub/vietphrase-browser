@@ -84,6 +84,9 @@ fun LibrarySheet(
     onCancelFullPack: () -> Unit = {},
     onUpdateSiteRulesOnline: () -> Unit = {},
     siteRulesUpdating: Boolean = false,
+    dictBackupAvailable: Boolean = false,
+    onRestoreDictBackup: () -> Unit = {},
+    onCancelDictImport: () -> Unit = {},
     onReverseSearch: suspend (String) -> List<ReverseHit> = { emptyList() },
     onDismiss: () -> Unit,
     onContinueStory: (StoryProfile) -> Unit,
@@ -254,7 +257,10 @@ fun LibrarySheet(
                     fullPackDownloading = fullPackDownloading,
                     onCancelFullPack = onCancelFullPack,
                     onUpdateSiteRulesOnline = onUpdateSiteRulesOnline,
-                    siteRulesUpdating = siteRulesUpdating
+                    siteRulesUpdating = siteRulesUpdating,
+                    dictBackupAvailable = dictBackupAvailable,
+                    onRestoreDictBackup = onRestoreDictBackup,
+                    onCancelDictImport = onCancelDictImport
                 )
                 3 -> LibrarySavedTab(
                     bookmarks = bookmarks,

@@ -95,7 +95,10 @@ internal fun LibraryDictionaryTab(
     fullPackDownloading: Boolean = false,
     onCancelFullPack: () -> Unit = {},
     onUpdateSiteRulesOnline: () -> Unit = {},
-    siteRulesUpdating: Boolean = false
+    siteRulesUpdating: Boolean = false,
+    dictBackupAvailable: Boolean = false,
+    onRestoreDictBackup: () -> Unit = {},
+    onCancelDictImport: () -> Unit = {}
 ) {
     var provider by remember(aiConfig.provider) { mutableStateOf(aiConfig.provider) }
     var genrePreset by remember(aiConfig.genrePreset) { mutableStateOf(aiConfig.genrePreset) }
@@ -187,6 +190,11 @@ internal fun LibraryDictionaryTab(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
+                if (importInProgress) {
+                    TextButton(onClick = onCancelDictImport) {
+                        Text("Hủy nhập", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                    }
+                }
             }
         }
 
@@ -255,6 +263,18 @@ internal fun LibraryDictionaryTab(
             TextButton(onClick = onRestoreSampleDicts, enabled = !importInProgress) {
                 Text("Khôi phục bộ cơ bản", fontSize = 12.sp)
             }
+        }
+
+        OutlinedButton(
+            onClick = onRestoreDictBackup,
+            enabled = dictBackupAvailable && !importInProgress,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = if (dictBackupAvailable) "Khôi phục từ điển trước khi nhập"
+                else "Chưa có bản sao lưu từ điển trước khi nhập",
+                fontSize = 12.sp
+            )
         }
 
         TextButton(

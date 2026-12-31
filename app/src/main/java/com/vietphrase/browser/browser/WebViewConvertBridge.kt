@@ -460,7 +460,7 @@ class WebViewConvertBridge(
         return if (looksLikeHost) {
             "https://$input"
         } else {
-            "https://www.bing.com/search?q=${Uri.encode(input)}"
+            com.vietphrase.browser.data.BrowserRepository.buildSearchUrl(input)
         }
     }
 }

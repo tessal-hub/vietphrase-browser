@@ -65,4 +65,11 @@ object ReverseDictionary {
     }
 
     fun buildIndex(entries: List<Pair<String, String>>): Index = Index(entries)
+
+    /** Name-list filter: matches Chinese text literally, Vietnamese ignoring case/diacritics. */
+    fun matchesQuery(zh: String, vi: String, query: String): Boolean {
+        val q = query.trim()
+        if (q.isEmpty()) return true
+        return zh.contains(q, ignoreCase = true) || normalizeVi(vi).contains(normalizeVi(q))
+    }
 }

@@ -356,6 +356,8 @@ class MainActivity : ComponentActivity() {
                 var offlineBytes by remember { mutableLongStateOf(0L) }
                 var readingStats by remember { mutableStateOf<com.vietphrase.browser.data.ReadingStats?>(null) }
                 var reverseIndex by remember { mutableStateOf<com.vietphrase.browser.engine.ReverseDictionary.Index?>(null) }
+                var dictBackupAvailable by remember { mutableStateOf(DictionaryManager.hasDictBackup(DictionaryBootstrap.dictsDir(applicationContext))) }
+                val dictImportCancelFlag = remember { AtomicBoolean(false) }
                 var pendingSelection by remember { mutableStateOf<ResolvedSelection?>(null) }
                 var pendingTokenChips by remember { mutableStateOf<List<AlignedSpan>>(emptyList()) }
                 val suppressedAutoAddPrefixes = remember { mutableSetOf<String>() }
@@ -735,7 +737,7 @@ class MainActivity : ComponentActivity() {
                 fun preloadChapterInBackground(url: String) {
                     if (url.isBlank() || preloadedChapters.containsKey(url)) return
                     scope.launch {
-                        val raw = ChapterPreloader.fetchAndExtract(applicationContext, url)
+                        val raw = ChapterPreloader.fetchAndExtract(applicationContext, url, siteRuleRegistry.matchForUrl(url))
                         if (raw != null) {
                             preloadedChapters[url] = raw
                             if (readerArticle?.nextUrl == url) {
@@ -791,7 +793,7 @@ class MainActivity : ComponentActivity() {
                             return@launch
                         }
                         isLoadingChapter = true
-                        val fetched = ChapterPreloader.fetchAndExtract(applicationContext, targetUrl)
+                        val fetched = ChapterPreloader.fetchAndExtract(applicationContext, targetUrl, siteRuleRegistry.matchForUrl(targetUrl))
                         isLoadingChapter = false
                         if (fetched != null) {
                             preloadedChapters[targetUrl] = fetched
@@ -994,7 +996,7 @@ class MainActivity : ComponentActivity() {
                         if (saved.lastInReader) {
                             val isLocalAsset = saved.lastUrl.startsWith("https://appassets.androidplatform.net/")
                             val fetched = if (!isLocalAsset) {
-                                ChapterPreloader.fetchAndExtract(applicationContext, saved.lastUrl)
+                                ChapterPreloader.fetchAndExtract(applicationContext, saved.lastUrl, siteRuleRegistry.matchForUrl(saved.lastUrl))
                             } else null
                             if (fetched != null) {
                                 pendingAutoReaderUrl = null
@@ -1102,12 +1104,13 @@ class MainActivity : ComponentActivity() {
                     contract = ActivityResultContracts.OpenDocument()
                 ) { uri ->
                     if (uri == null) return@rememberLauncherForActivityResult
+                    dictImportCancelFlag.set(false)
                     importInProgress = true
                     importProgress = 0.05f
                     importStatusMessage = "Đang chuẩn bị..."
                     scope.launch {
                         val summary = DictionaryManager.importQuickTranslatorZip(
-                            context = this@MainActivity, uri = uri, engine = engine
+                            context = this@MainActivity, uri = uri, engine = engine, cancelFlag = dictImportCancelFlag
                         ) { msg, p ->
                             scope.launch(Dispatchers.Main) {
                                 importStatusMessage = msg
@@ -1120,6 +1123,8 @@ class MainActivity : ComponentActivity() {
                             Toast.makeText(this@MainActivity, summary.error, Toast.LENGTH_LONG).show()
                         } else {
                             dictSourceLabel = summary.sourceName
+                            dictBackupAvailable = DictionaryManager.hasDictBackup(DictionaryBootstrap.dictsDir(applicationContext))
+                            reverseIndex = null
                             importStatusMessage = "Đã nạp ${summary.importedLayers.joinToString(", ")} (${summary.elapsedMs} ms)"
                             applyProfileAndOverridesToEngine(activeProfile)
                             bootstrap = bootstrap?.copy(stats = engine.getStats(), sourceLabel = dictSourceLabel)
@@ -1133,12 +1138,13 @@ class MainActivity : ComponentActivity() {
                 ) { uri ->
                     val layer = pendingSingleLayer ?: return@rememberLauncherForActivityResult
                     if (uri == null) return@rememberLauncherForActivityResult
+                    dictImportCancelFlag.set(false)
                     importInProgress = true
                     importProgress = 0.1f
                     importStatusMessage = "Đang nạp ${layer.label}..."
                     scope.launch {
                         val summary = DictionaryManager.importSingleTxt(
-                            context = this@MainActivity, uri = uri, layer = layer, engine = engine
+                            context = this@MainActivity, uri = uri, layer = layer, engine = engine, cancelFlag = dictImportCancelFlag
                         ) { msg, p ->
                             scope.launch(Dispatchers.Main) {
                                 importStatusMessage = msg
@@ -1151,6 +1157,8 @@ class MainActivity : ComponentActivity() {
                             Toast.makeText(this@MainActivity, summary.error, Toast.LENGTH_LONG).show()
                         } else {
                             dictSourceLabel = DictionaryBootstrap.getSourceLabel(this@MainActivity)
+                            dictBackupAvailable = DictionaryManager.hasDictBackup(DictionaryBootstrap.dictsDir(applicationContext))
+                            reverseIndex = null
                             importStatusMessage = "Đã cập nhật ${summary.importedLayers.joinToString()} (${summary.elapsedMs} ms)"
                             applyProfileAndOverridesToEngine(activeProfile)
                             bootstrap = bootstrap?.copy(stats = engine.getStats(), sourceLabel = dictSourceLabel)
@@ -2059,6 +2067,13 @@ class MainActivity : ComponentActivity() {
                             storyPrefix = activeProfile?.urlPrefix ?: BrowserRepository.deriveUrlPrefix(browserState.currentUrl),
                             tokenChips = pendingTokenChips,
                             hanVietLookup = { engine.toHanViet(it) },
+                            existingMeaningLookup = { zh, global ->
+                                if (global) {
+                                    globalOverrides.firstOrNull { it.zhKey == zh }?.viValue ?: ""
+                                } else {
+                                    storyNamesMap[zh] ?: ""
+                                }
+                            },
                             onMineAnkiCard = { wordZh, pinyin, hanViet, meaningVi ->
                                 val draft = FlashcardDraft(
                                     wordZh = wordZh,
@@ -2167,6 +2182,28 @@ class MainActivity : ComponentActivity() {
                             },
                             fullPackDownloading = fullPackDownloading,
                             onCancelFullPack = { fullPackCancelFlag.set(true) },
+                            dictBackupAvailable = dictBackupAvailable,
+                            onRestoreDictBackup = {
+                                scope.launch {
+                                    val ok = withContext(Dispatchers.IO) {
+                                        DictionaryManager.restoreBackup(applicationContext, engine)
+                                    }
+                                    if (ok) {
+                                        reverseIndex = null
+                                        applyProfileAndOverridesToEngine(activeProfile)
+                                        bootstrap = bootstrap?.copy(
+                                            stats = engine.getStats(),
+                                            sourceLabel = DictionaryBootstrap.getSourceLabel(applicationContext)
+                                        )
+                                        dictSourceLabel = DictionaryBootstrap.getSourceLabel(applicationContext)
+                                        refreshPlayground(playgroundInput)
+                                        Toast.makeText(this@MainActivity, "Đã khôi phục từ điển trước khi nhập", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(this@MainActivity, "Không có bản sao lưu từ điển", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            onCancelDictImport = { dictImportCancelFlag.set(true) },
                             onUpdateSiteRulesOnline = { updateSiteRulesOnline(manual = true) },
                             siteRulesUpdating = siteRulesUpdating,
                             onReverseSearch = { query -> reverseSearch(query) },
@@ -2291,7 +2328,8 @@ class MainActivity : ComponentActivity() {
                                             maxChapters = maxCh,
                                             engine = engine,
                                             modeFlags = currentModeFlags(),
-                                            cancelFlag = batchCancelFlag
+                                            cancelFlag = batchCancelFlag,
+                                            rule = siteRuleRegistry.matchForUrl(startUrl)
                                         ) { prog ->
                                             withContext(Dispatchers.Main) {
                                                 batchProgress = prog.done.toFloat() / prog.total.coerceAtLeast(1)

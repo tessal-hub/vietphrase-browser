@@ -67,26 +67,23 @@
     function isBotCheckPage() {
         if (botCheckLatched) return true;
         try {
-            var hit = !!document.querySelector(
-                '.cf-turnstile, .g-recaptcha, .h-captcha, iframe[src*="challenges.cloudflare.com"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"]'
-            );
-            if (!hit) {
-                var t = (document.title || "").toLowerCase();
-                hit = t.indexOf("just a moment") >= 0 || t.indexOf("human verification") >= 0;
+            var t = (document.title || "").toLowerCase();
+            if (t.indexOf("just a moment") >= 0 || t.indexOf("human verification") >= 0) {
+                botCheckLatched = true;
+                try { console.log("[VP] bot-check latched: title"); } catch (_) {}
+                return true;
             }
-            if (!hit) {
-                // Raw HTML (not innerText): works before layout and even if a widget
-                // renders late; also catches markers in attributes/scripts.
-                var hay = "";
-                try {
-                    hay = ((document.body && document.body.innerHTML) || document.documentElement.innerHTML || "").slice(0, 12000);
-                } catch (_) {}
-                hit = hay.indexOf("人机身份验证") >= 0 || hay.indexOf("拖动滑块") >= 0 ||
-                      hay.indexOf("Please complete human verification") >= 0 ||
-                      hay.indexOf("cf-turnstile") >= 0 || hay.indexOf("g-recaptcha") >= 0;
+            // Rendered-text markers only: chapter pages often embed hidden captcha
+            // scripts/widgets, so widget presence alone must NOT disable conversion.
+            var bt = "";
+            try { bt = ((document.body && document.body.innerText) || "").slice(0, 3000); } catch (_) {}
+            if (bt.indexOf("人机身份验证") >= 0 || bt.indexOf("拖动滑块") >= 0 ||
+                bt.indexOf("Please complete human verification") >= 0) {
+                botCheckLatched = true;
+                try { console.log("[VP] bot-check latched: text"); } catch (_) {}
+                return true;
             }
-            if (hit) botCheckLatched = true;
-            return hit;
+            return false;
         } catch (_) {
             return false;
         }

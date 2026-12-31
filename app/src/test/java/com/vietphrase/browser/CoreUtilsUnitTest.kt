@@ -513,6 +513,18 @@ class CoreUtilsUnitTest {
             "/read/398329/2199654",
             ChapterPreloader.extractMetaRefreshUrl("<meta http-equiv=\"refresh\" content=\"0;url=/read/398329/2199654\">")
         )
+        assertEquals(
+            "https://69shuba.cx/read/398329/2199653",
+            ChapterPreloader.rotateShubaMirror("https://69shuba.tw/read/398329/2199653")
+        )
+        assertEquals(
+            "https://69shuba.tw/read/398329/2199653",
+            ChapterPreloader.rotateShubaMirror("https://www.69shuba.pro/read/398329/2199653")
+        )
+        assertNull(ChapterPreloader.rotateShubaMirror("https://czbooks.net/n/abc"))
+        assertNull(ChapterPreloader.rotateShubaMirror("https://69shuba.com/read/398329/2199653"))
+        assertNull(ChapterPreloader.rotateShubaMirror("https://69shuba.tw/txt/398329/2199653"))
+
         assertTrue(ChapterPreloader.isBotChallengePage("<div class=\"cf-turnstile\"></div>"))
         assertTrue(ChapterPreloader.isBotChallengePage("<title>Just a moment...</title>"))
         assertFalse(ChapterPreloader.isBotChallengePage("<div class=\"txtnav\"><h1>第一章</h1><p>正文</p></div>"))

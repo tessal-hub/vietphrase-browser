@@ -95,21 +95,15 @@ class WebViewConvertBridge(
         listenerWebViews.add(webView)
     }
 
-    private fun removeListenerIfRegistered(webView: WebView) {
-        if (!listenerWebViews.remove(webView)) return
-        runCatching { WebViewCompat.removeWebMessageListener(webView, JS_OBJECT_NAME) }
-    }
-
     private object BotCheckProbe {
         // Mirrors the injector's in-page detection; keep markers roughly in sync.
         val JS = """
             (function(){try{
-              if(document.querySelector('.cf-turnstile,.g-recaptcha,.h-captcha,iframe[src*="challenges.cloudflare.com"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"]'))return true;
               var t=(document.title||'').toLowerCase();
               if(t.indexOf('just a moment')>=0||t.indexOf('human verification')>=0)return true;
-              var hay='';
-              try{hay=((document.body&&document.body.innerHTML)||document.documentElement.innerHTML||'').slice(0,12000);}catch(e){}
-              return hay.indexOf('人机身份验证')>=0||hay.indexOf('拖动滑块')>=0||hay.indexOf('Please complete human verification')>=0||hay.indexOf('cf-turnstile')>=0||hay.indexOf('g-recaptcha')>=0;
+              var bt='';
+              try{bt=((document.body&&document.body.innerText)||'').slice(0,3000);}catch(e){}
+              return bt.indexOf('人机身份验证')>=0||bt.indexOf('拖动滑块')>=0||bt.indexOf('Please complete human verification')>=0;
             }catch(e){return false}})()
         """.trimIndent()
     }
@@ -139,10 +133,11 @@ class WebViewConvertBridge(
 
         applyWebViewDarkSetting(webView, initialState.theme)
 
-        // Deliberately NOT registering the WebMessageListener or document-start script here:
-        // both expose vpNative/__vpControl globals from the very first frame, which bot-check
-        // widgets fingerprint and then reject (verify POST returns 403) even though stock
-        // Chrome passes. Injection is deferred to onPageFinished (probe-gated) instead.
+        // The WebMessageListener must be registered before page load or window.vpNative
+        // never appears in the current document (deferred registration silently breaks
+        // conversion batches). The injector script itself stays deferred to
+        // onPageFinished (probe-gated), so __vpControl is absent during bot-checks.
+        ensureListener(webView)
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -265,7 +260,6 @@ class WebViewConvertBridge(
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 val safeUrl = url ?: return
-                view?.let { removeListenerIfRegistered(it) }
                 onStateUpdate {
                     it.copy(
                         currentUrl = safeUrl,

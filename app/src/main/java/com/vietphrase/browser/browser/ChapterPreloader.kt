@@ -155,6 +155,24 @@ object ChapterPreloader {
 
     private val SHUBA_HOSTS = listOf("69shuba.com", "69yuedu.net", "69shuba.cx", "69shuba.pro", "69shuba.tw")
 
+    // Newer mirrors sharing the /read/{book}/{chapter} URL scheme. Classic .com uses a
+    // different scheme (its /read/ URLs 404), so it is excluded from rotation.
+    private val SHUBA_ROTATION = listOf("69shuba.tw", "69shuba.cx", "69shuba.pro")
+
+    /** Next 69shuba mirror host for the same /read/ URL (keeps scheme/path/query), else null. */
+    internal fun rotateShubaMirror(urlStr: String): String? {
+        val u = runCatching { URL(urlStr) }.getOrNull() ?: return null
+        val host = u.host.lowercase(Locale.ROOT).removePrefix("www.")
+        val bare = SHUBA_ROTATION.firstOrNull { host == it || host.endsWith(".$it") } ?: return null
+        val path = u.path.orEmpty()
+        if (!Regex("""^/read/\d+/\d+/?(\.html?)?$""").matches(path)) return null
+        val next = SHUBA_ROTATION[(SHUBA_ROTATION.indexOf(bare) + 1) % SHUBA_ROTATION.size]
+        val suffix = path +
+            if (u.query != null) "?${u.query}" else "" +
+            if (u.ref != null) "#${u.ref}" else ""
+        return "${u.protocol}://$next$suffix"
+    }
+
     /** Alternate mirror hosts for the 69shuba family (same path/query), empty for other sites. */
     internal fun mirrorCandidates(urlStr: String): List<String> {
         val u = runCatching { URL(urlStr) }.getOrNull() ?: return emptyList()

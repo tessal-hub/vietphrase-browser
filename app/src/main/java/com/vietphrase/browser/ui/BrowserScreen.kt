@@ -651,36 +651,57 @@ fun BrowserScreen(
 
             if (state.isBotCheckPage && !isHome) {
                 val context = androidx.compose.ui.platform.LocalContext.current
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(VpColors.SurfaceContainer)
                         .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "Trang đang chặn WebView bằng xác minh — mở bằng Chrome:",
+                        text = "Trang đang chặn bằng xác minh (thường hết sau vài phút chờ) — thử:",
                         fontSize = 12.sp,
                         color = VpColors.OnSurface,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    androidx.compose.material3.TextButton(onClick = {
-                        runCatching {
-                            context.startActivity(
-                                android.content.Intent(
-                                    android.content.Intent.ACTION_VIEW,
-                                    android.net.Uri.parse(state.currentUrl)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        val mirrorUrl = com.vietphrase.browser.browser.ChapterPreloader
+                            .rotateShubaMirror(state.currentUrl)
+                        if (mirrorUrl != null) {
+                            androidx.compose.material3.TextButton(onClick = { navigateTo(mirrorUrl) }) {
+                                Text("Đổi mirror", fontSize = 12.sp, color = VpColors.Primary)
+                            }
+                        }
+                        androidx.compose.material3.TextButton(onClick = {
+                            runCatching {
+                                android.webkit.CookieManager.getInstance().removeAllCookies {
+                                    activeWebView?.reload()
+                                }
+                            }
+                        }) {
+                            Text("Xóa cookie & tải lại", fontSize = 12.sp, color = VpColors.Primary)
+                        }
+                        androidx.compose.material3.TextButton(onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    android.content.Intent(
+                                        android.content.Intent.ACTION_VIEW,
+                                        android.net.Uri.parse(state.currentUrl)
+                                    )
                                 )
+                            }
+                        }) {
+                            Text(
+                                text = "Mở bằng Chrome",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = VpColors.Primary
                             )
                         }
-                    }) {
-                        Text(
-                            text = "Mở bằng Chrome",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = VpColors.Primary
-                        )
                     }
                 }
                 HorizontalDivider(color = VpColors.SurfaceBorder, thickness = 1.dp)

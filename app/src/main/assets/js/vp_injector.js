@@ -905,6 +905,43 @@
             }
         }
 
+        // Numeric-neighbor fallback (e.g. 69shuba.tw /read/{book}/{chapterId}):
+        // nav anchors may be icon-only or use www/.html variants; match by path + numeric id.
+        if ((!prevUrl || !nextUrl) && pageUrl) {
+            var pagePath = pageUrl;
+            try { pagePath = new URL(pageUrl).pathname; } catch (_) {}
+            var numMatch = pagePath.match(/^(.*?)(\d+)\/?(?:\.html?)?$/);
+            if (numMatch) {
+                var pathPrefix = numMatch[1];
+                var curId = parseInt(numMatch[2], 10);
+                if (!isNaN(curId) && curId > 0) {
+                    for (var n = 0; n < links.length; n++) {
+                        var nh = resolveHref(links[n].getAttribute("href") || links[n].href || "", pageUrl);
+                        if (!nh) continue;
+                        var nhPath = nh;
+                        try { nhPath = new URL(nh).pathname; } catch (_) { nhPath = nh.split(/[?#]/)[0]; }
+                        var nm = nhPath.match(/^(.*?)(\d+)\/?(?:\.html?)?$/);
+                        if (!nm || nm[1] !== pathPrefix) continue;
+                        var nid = parseInt(nm[2], 10);
+                        if (!prevUrl && nid === curId - 1) prevUrl = nh;
+                        if (!nextUrl && nid === curId + 1) nextUrl = nh;
+                        if (prevUrl && nextUrl) break;
+                    }
+                    // Last resort for sequential /read/{book}/{chapterId} schemes whose nav
+                    // anchors are icon/JS-driven: synthesize neighbor URLs on the same origin.
+                    var readMatch = pagePath.match(/^\/read\/(\d+)\/(\d+)\/?(?:\.html?)?$/);
+                    if (readMatch) {
+                        var origin = "";
+                        try { origin = new URL(pageUrl).origin; } catch (_) {}
+                        if (origin) {
+                            if (!prevUrl && curId > 1) prevUrl = origin + "/read/" + readMatch[1] + "/" + (curId - 1);
+                            if (!nextUrl) nextUrl = origin + "/read/" + readMatch[1] + "/" + (curId + 1);
+                        }
+                    }
+                }
+            }
+        }
+
         // Qidian mobile omits 上一章 from DOM; extract prev/next chapter IDs from SSR chapterInfo JSON
         if ((!prevUrl || !nextUrl) && pageUrl) {
             var qdMatch = pageUrl.match(/^(https?:\/\/[^\/]*qidian\.com)\/chapter\/(\d+)\/(\d+)/i);

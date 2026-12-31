@@ -31,7 +31,7 @@
   },
   {
     "name": "69Shuba",
-    "hostPatterns": ["69shuba.com", "69yuedu.net", "69shuba.cx", "69shuba.pro"],
+    "hostPatterns": ["69shuba.com", "69yuedu.net", "69shuba.cx", "69shuba.pro", "69shuba.tw"],
     "titleSelector": ".txtnav h1, h1",
     "contentSelector": ".txtnav, #chaptercontent, #content",
     "removeSelectors": [".txtinfo", ".txtad", ".hide720", ".contentadv", ".bottom-ad", ".tools"],

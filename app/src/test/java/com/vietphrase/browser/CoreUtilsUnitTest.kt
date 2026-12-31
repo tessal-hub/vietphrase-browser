@@ -478,12 +478,44 @@ class CoreUtilsUnitTest {
         assertEquals("https://www.69shuba.com/txt/123/1.html", result.prevUrl)
         assertEquals("https://www.69shuba.com/txt/123/3.html", result.nextUrl)
 
-        val mirrors = ChapterPreloader.mirrorCandidates("https://www.69shuba.com/txt/1/2.html?x=1")
-        assertEquals(3, mirrors.size)
+        val mirrors = ChapterPreloader.mirrorCandidates("https://www.69shuba.com/read/1/2.html?x=1")
+        assertEquals(4, mirrors.size)
         assertTrue(mirrors[0].contains("69yuedu.net"))
         assertTrue(mirrors[1].contains("69shuba.cx"))
         assertTrue(mirrors[2].contains("69shuba.pro"))
+        assertTrue(mirrors[3].contains("69shuba.tw"))
+        assertEquals(
+            "https://69shuba.com/read/398329/2199653",
+            ChapterPreloader.mirrorCandidates("https://69shuba.tw/read/398329/2199653").first()
+        )
         assertTrue(ChapterPreloader.mirrorCandidates("https://czbooks.net/n/abc").isEmpty())
+        // Icon-only nav anchors still resolve via numeric-neighbor URL scheme.
+        val iconNavHtml = """
+            <html><head><title>x</title></head><body>
+            <h1>第十七章 测试</h1><p>林动站在山峰前。</p>
+            <a href="https://www.69shuba.tw/read/398329/2199652.html"></a><a href="/read/398329/2199654.html"></a>
+            </body></html>
+        """.trimIndent()
+        val iconNavResult = ChapterPreloader.extractFromHtmlInternal(
+            iconNavHtml,
+            "https://69shuba.tw/read/398329/2199653",
+            null,
+            clean
+        )
+        assertNotNull(iconNavResult)
+        assertTrue(iconNavResult!!.prevUrl.endsWith("/read/398329/2199652.html"))
+        assertTrue(iconNavResult.nextUrl.endsWith("/read/398329/2199654.html"))
+
+        // ParkLogic redirect interstitial (69yuedu.net): build the router POST from the page blob.
+        assertTrue(ChapterPreloader.isRedirectInterstitial("<script>\"https://router.parklogic.com/x\"</script>"))
+        assertFalse(ChapterPreloader.isRedirectInterstitial("<div class=\"txtnav\"><p>正文</p></div>"))
+        assertEquals(
+            "/read/398329/2199654",
+            ChapterPreloader.extractMetaRefreshUrl("<meta http-equiv=\"refresh\" content=\"0;url=/read/398329/2199654\">")
+        )
+        assertTrue(ChapterPreloader.isBotChallengePage("<div class=\"cf-turnstile\"></div>"))
+        assertTrue(ChapterPreloader.isBotChallengePage("<title>Just a moment...</title>"))
+        assertFalse(ChapterPreloader.isBotChallengePage("<div class=\"txtnav\"><h1>第一章</h1><p>正文</p></div>"))
     }
 
     @Test

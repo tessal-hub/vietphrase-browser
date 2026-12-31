@@ -3,6 +3,8 @@ package com.vietphrase.browser.browser
 import android.content.Context
 import android.os.Build
 import android.text.Html
+import android.webkit.CookieManager
+import android.webkit.WebSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -63,13 +65,13 @@ object ChapterPreloader {
         Pattern.CASE_INSENSITIVE
     )
 
-    private val CHAPTER_TITLE_REGEX = Regex("第[零〇一二两三四五六七八九十百千万0-9]+\\s*[章节回节卷集话]")
-    private val TOC_LABELS = listOf("目录", "章节目录", "全部章节", "章节列表", "小说目录")
+    private val CHAPTER_TITLE_REGEX = Regex("ç¬¬[é›¶ã€‡ä¸€äºŒä¸¤ä¸‰å››äº”å…­ä¸ƒå…«ä¹åç™¾åƒä¸‡0-9]+\\s*[ç« èŠ‚å›žèŠ‚å·é›†è¯]")
+    private val TOC_LABELS = listOf("ç›®å½•", "ç« èŠ‚ç›®å½•", "å…¨éƒ¨ç« èŠ‚", "ç« èŠ‚åˆ—è¡¨", "å°è¯´ç›®å½•")
 
     /**
      * Best-effort chapter list: reuse links on the chapter page itself, or
-     * follow a 目录-style link to the book TOC page. shortcut: generic
-     * 第X章/href heuristics, no per-site parsing beyond an optional
+     * follow a ç›®å½•-style link to the book TOC page. shortcut: generic
+     * ç¬¬Xç« /href heuristics, no per-site parsing beyond an optional
      * tocSelector scope token; add a site-specific pattern when a site breaks.
      */
     suspend fun fetchToc(
@@ -96,7 +98,7 @@ object ChapterPreloader {
                     .substringBefore('#').substringBefore('?')
                 context.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
             } else {
-                fetchHtmlWithCharset(urlStr)
+                fetchHtmlWithCharset(context, urlStr)
             }
         }.getOrNull()
     }
@@ -151,7 +153,7 @@ object ChapterPreloader {
         return null
     }
 
-    private val SHUBA_HOSTS = listOf("69shuba.com", "69yuedu.net", "69shuba.cx", "69shuba.pro")
+    private val SHUBA_HOSTS = listOf("69shuba.com", "69yuedu.net", "69shuba.cx", "69shuba.pro", "69shuba.tw")
 
     /** Alternate mirror hosts for the 69shuba family (same path/query), empty for other sites. */
     internal fun mirrorCandidates(urlStr: String): List<String> {
@@ -171,6 +173,16 @@ object ChapterPreloader {
             ?: mirrorCandidates(urlStr).firstNotNullOfOrNull { fetchAndExtractOnce(context, it, rule) }
     }
 
+    private fun fetchHtmlForUrl(context: Context, urlStr: String): String? =
+        if (urlStr.startsWith("https://appassets.androidplatform.net/assets/")) {
+            val assetPath = urlStr.removePrefix("https://appassets.androidplatform.net/assets/")
+                .substringBefore('#')
+                .substringBefore('?')
+            context.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } else {
+            fetchHtmlWithCharset(context, urlStr)
+        }
+
     private fun fetchAndExtractOnce(
         context: Context,
         urlStr: String,
@@ -178,27 +190,62 @@ object ChapterPreloader {
     ): PreloadedChapterRaw? {
         if (urlStr.isBlank() || urlStr.startsWith("javascript:")) return null
         return try {
-            val html = if (urlStr.startsWith("https://appassets.androidplatform.net/assets/")) {
-                val assetPath = urlStr.removePrefix("https://appassets.androidplatform.net/assets/")
-                    .substringBefore('#')
-                    .substringBefore('?')
-                context.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
-            } else {
-                fetchHtmlWithCharset(urlStr) ?: return null
+            var effectiveUrl = urlStr
+            var html = fetchHtmlForUrl(context, effectiveUrl) ?: return null
+            // Same-host meta-refresh redirects can be followed without JS. ParkLogic-style
+            // router interstitials (69shuba mirrors) only lead to ad-click URLs, so treat
+            // them as a dead end here and let mirror fallback / WebView handling take over.
+            var hops = 0
+            while (hops < 3 && isRedirectInterstitial(html)) {
+                hops++
+                val target = extractMetaRefreshUrl(html)
+                    ?.let { resolveUrl(effectiveUrl, it.trim()) }
+                    ?: return null
+                if (runCatching { URL(target).host }.getOrNull() != runCatching { URL(effectiveUrl).host }.getOrNull()) {
+                    return null
+                }
+                effectiveUrl = target
+                html = fetchHtmlForUrl(context, effectiveUrl) ?: return null
             }
-            extractFromHtmlInternal(html, urlStr, rule) { cleanText(it) }
+            if (isBotChallengePage(html)) return null
+            extractFromHtmlInternal(html, effectiveUrl, rule) { cleanText(it) }
         } catch (_: Throwable) {
             null
         }
     }
 
-    private fun fetchHtmlWithCharset(urlStr: String): String? {
+    internal fun isRedirectInterstitial(html: String): Boolean =
+        html.contains("router.parklogic.com") ||
+            (html.contains("Redirecting...") && extractMetaRefreshUrl(html) != null)
+
+    internal fun extractMetaRefreshUrl(html: String): String? =
+        Regex("(?i)<meta[^>]+http-equiv\\s*=\\s*[\"']?refresh[\"']?[^>]*content\\s*=\\s*[\"'][^;]*;\\s*url=([^\"']+)", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1)?.trim()
+
+    /** Cloudflare Turnstile/managed-challenge interstitial markers. */
+    internal fun isBotChallengePage(html: String): Boolean =
+        html.contains("cf-turnstile") ||
+            html.contains("challenges.cloudflare.com") ||
+            html.contains("Just a moment") ||
+            html.contains("g-recaptcha")
+
+    private fun HttpURLConnection.applyWebViewHeaders(context: Context, urlStr: String) {
+        // Reuse the WebView UA + cookies (e.g. cf_clearance after the user passes
+        // Turnstile once in the browser) so preload/batch fetches pass the same checks.
+        val webUa = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull()
+        setRequestProperty("User-Agent", if (webUa.isNullOrBlank()) UA else webUa)
+        runCatching { CookieManager.getInstance().getCookie(urlStr) }
+            .getOrNull()?.takeIf { it.isNotBlank() }
+            ?.let { setRequestProperty("Cookie", it) }
+    }
+
+    private fun fetchHtmlWithCharset(context: Context, urlStr: String): String? {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 10_000
             readTimeout = 15_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", UA)
+            applyWebViewHeaders(context, urlStr)
             setRequestProperty("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
         }
         return try {
@@ -304,24 +351,50 @@ object ChapterPreloader {
             if (rawHref.isEmpty() || rawHref.startsWith("javascript:")) continue
             val resolved = resolveUrl(pageUrl, rawHref)
             if (prevUrl.isEmpty() && (
-                    label.contains("上一章") || label.contains("上一页") || label.contains("前章") ||
-                        label.contains("上一节") || label.contains("上一回") ||
-                        label.contains("chương trước") || label == "prev"
+                    label.contains("ä¸Šä¸€ç« ") || label.contains("ä¸Šä¸€é¡µ") || label.contains("å‰ç« ") ||
+                        label.contains("ä¸Šä¸€èŠ‚") || label.contains("ä¸Šä¸€å›ž") ||
+                        label.contains("chÆ°Æ¡ng trÆ°á»›c") || label == "prev"
                     )
             ) {
                 prevUrl = resolved
             }
             if (nextUrl.isEmpty() && (
-                    label.contains("下一章") || label.contains("下一页") || label.contains("下章") ||
-                        label.contains("下一节") || label.contains("下一回") ||
-                        label.contains("chương sau") || label == "next"
+                    label.contains("ä¸‹ä¸€ç« ") || label.contains("ä¸‹ä¸€é¡µ") || label.contains("ä¸‹ç« ") ||
+                        label.contains("ä¸‹ä¸€èŠ‚") || label.contains("ä¸‹ä¸€å›ž") ||
+                        label.contains("chÆ°Æ¡ng sau") || label == "next"
                     )
             ) {
                 nextUrl = resolved
             }
         }
 
-        // Qidian mobile omits 上一章 from DOM; parse prev/next chapter IDs from SSR chapterInfo JSON
+        // Numeric-neighbor fallback (e.g. 69shuba.tw /read/{book}/{chapterId}):
+        // nav anchors may be icon-only or use www/.html variants; match by path + numeric id.
+        if (prevUrl.isEmpty() || nextUrl.isEmpty()) {
+            val pagePath = runCatching { URL(pageUrl).path }.getOrNull().orEmpty()
+            val numMatch = Regex("""^(.*?)(\d+)/?(?:\.html?)?$""").find(pagePath)
+            if (numMatch != null) {
+                val pathPrefix = numMatch.groupValues[1]
+                val curId = numMatch.groupValues[2].toLongOrNull() ?: 0L
+                if (curId > 0) {
+                    val lm2 = LINK_REGEX.matcher(rawHtml)
+                    while (lm2.find() && (prevUrl.isEmpty() || nextUrl.isEmpty())) {
+                        val rawHref2 = (lm2.group(1) ?: "").trim()
+                        if (rawHref2.isEmpty() || rawHref2.startsWith("javascript:")) continue
+                        val resolvedFull = resolveUrl(pageUrl, rawHref2)
+                        val resolvedPath = runCatching { URL(resolvedFull).path }.getOrNull()
+                            ?: resolvedFull.substringBefore('?').substringBefore('#')
+                        val nm = Regex("""^(.*?)(\d+)/?(?:\.html?)?$""").find(resolvedPath) ?: continue
+                        if (nm.groupValues[1] != pathPrefix) continue
+                        val nid = nm.groupValues[2].toLongOrNull() ?: continue
+                        if (prevUrl.isEmpty() && nid == curId - 1) prevUrl = resolvedFull
+                        if (nextUrl.isEmpty() && nid == curId + 1) nextUrl = resolvedFull
+                    }
+                }
+            }
+        }
+
+        // Qidian mobile omits ä¸Šä¸€ç«  from DOM; parse prev/next chapter IDs from SSR chapterInfo JSON
         if (prevUrl.isEmpty() || nextUrl.isEmpty()) {
             val qm = QIDIAN_CHAPTER_URL_REGEX.matcher(pageUrl)
             if (qm.find()) {

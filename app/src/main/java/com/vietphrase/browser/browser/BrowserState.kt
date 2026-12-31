@@ -49,7 +49,8 @@ data class BrowserUiState(
     val lastBatchMs: Double = 0.0,
     val totalTranslatedNodes: Int = 0,
     val chapterPrevUrl: String = "",
-    val chapterNextUrl: String = ""
+    val chapterNextUrl: String = "",
+    val isBotCheckPage: Boolean = false
 ) {
     companion object {
         const val HOME_URL = "vp://home"

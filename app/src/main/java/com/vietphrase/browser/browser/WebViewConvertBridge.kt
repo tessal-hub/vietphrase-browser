@@ -11,8 +11,12 @@ import android.os.SystemClock
 import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -46,6 +50,12 @@ class WebViewConvertBridge(
         private const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+        /** System WebView UA without embedded-only markers, matching stock Chrome mobile. */
+        internal fun chromeMobileUa(context: Context): String =
+            WebSettings.getDefaultUserAgent(context)
+                .replace("; wv", "")
+                .replace("Version/4.0 ", "")
+
         private val BLOCKED_SCHEMES = setOf(
             "intent", "baiduboxapp", "ucbrowser", "qqbrowser", "market", "alipays", "weixin"
         )
@@ -65,7 +75,44 @@ class WebViewConvertBridge(
     private var syntaxRewriteEnabled = true
     @Volatile
     private var luatNhanEnabled = true
-    private var hasDocStartSupport = false
+    private val listenerWebViews: MutableSet<WebView> =
+        java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(java.util.WeakHashMap<WebView, Boolean>()))
+
+    private fun ensureListener(webView: WebView) {
+        if (listenerWebViews.contains(webView)) return
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            Log.w(TAG, "WEB_MESSAGE_LISTENER is not supported by this WebView provider")
+            return
+        }
+        WebViewCompat.addWebMessageListener(
+            webView,
+            JS_OBJECT_NAME,
+            setOf("*")
+        ) { _, message, _, _, replyProxy ->
+            val data = message.data ?: return@addWebMessageListener
+            handleJsMessage(data, replyProxy)
+        }
+        listenerWebViews.add(webView)
+    }
+
+    private fun removeListenerIfRegistered(webView: WebView) {
+        if (!listenerWebViews.remove(webView)) return
+        runCatching { WebViewCompat.removeWebMessageListener(webView, JS_OBJECT_NAME) }
+    }
+
+    private object BotCheckProbe {
+        // Mirrors the injector's in-page detection; keep markers roughly in sync.
+        val JS = """
+            (function(){try{
+              if(document.querySelector('.cf-turnstile,.g-recaptcha,.h-captcha,iframe[src*="challenges.cloudflare.com"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"]'))return true;
+              var t=(document.title||'').toLowerCase();
+              if(t.indexOf('just a moment')>=0||t.indexOf('human verification')>=0)return true;
+              var hay='';
+              try{hay=((document.body&&document.body.innerHTML)||document.documentElement.innerHTML||'').slice(0,12000);}catch(e){}
+              return hay.indexOf('人机身份验证')>=0||hay.indexOf('拖动滑块')>=0||hay.indexOf('Please complete human verification')>=0||hay.indexOf('cf-turnstile')>=0||hay.indexOf('g-recaptcha')>=0;
+            }catch(e){return false}})()
+        """.trimIndent()
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     fun configure(webView: WebView, initialState: BrowserUiState) {
@@ -82,37 +129,20 @@ class WebViewConvertBridge(
         settings.setSupportMultipleWindows(true)
         settings.javaScriptCanOpenWindowsAutomatically = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-        // Mobile keeps the system WebView UA (matches the real Chromium fingerprint);
-        // a hard-coded UA string makes bot checks (Turnstile/slider) far stricter.
+        // Mobile uses the system WebView UA minus the embedded markers ("; wv",
+        // "Version/4.0") that bot checks single out versus stock Chrome mobile.
         settings.userAgentString =
-            if (initialState.desktopMode) DESKTOP_UA else WebSettings.getDefaultUserAgent(context)
+            if (initialState.desktopMode) DESKTOP_UA else chromeMobileUa(context)
         // Turnstile/reCAPTCHA iframes need third-party cookies to complete verification.
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
         applyWebViewDarkSetting(webView, initialState.theme)
 
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-            WebViewCompat.addWebMessageListener(
-                webView,
-                JS_OBJECT_NAME,
-                setOf("*")
-            ) { _, message, _, _, replyProxy ->
-                val data = message.data ?: return@addWebMessageListener
-                handleJsMessage(data, replyProxy)
-            }
-        } else {
-            Log.w(TAG, "WEB_MESSAGE_LISTENER is not supported by this WebView provider")
-        }
-
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(webView, injectorScript, setOf("*"))
-            hasDocStartSupport = true
-            Log.i(TAG, "DocumentStart script registered")
-        } else {
-            hasDocStartSupport = false
-            Log.w(TAG, "DOCUMENT_START_SCRIPT not supported; will inject on onPageFinished")
-        }
+        // Deliberately NOT registering the WebMessageListener or document-start script here:
+        // both expose vpNative/__vpControl globals from the very first frame, which bot-check
+        // widgets fingerprint and then reject (verify POST returns 403) even though stock
+        // Chrome passes. Injection is deferred to onPageFinished (probe-gated) instead.
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -168,6 +198,24 @@ class WebViewConvertBridge(
                 val uri = request?.url ?: return null
                 assetLoader.shouldInterceptRequest(uri)?.let { return it }
 
+                // Diagnostics: trace bot-check traffic so freeze-after-pass failures are visible in logcat.
+                val uriStr = uri.toString().lowercase()
+                if (uriStr.contains("captcha") || uriStr.contains("verify") || uriStr.contains("slide") ||
+                    uriStr.contains("challenge") || uriStr.contains("turnstile") || uriStr.contains("geetest") ||
+                    uriStr.contains("yanzheng") || uriStr.contains("huadong")
+                ) {
+                    Log.d(TAG, "VERIFY_REQ ${request?.method} $uri main=${request?.isForMainFrame}")
+                }
+
+                // 69shuba slider verify (yanzheng_huadong.php) rejects stock WebView requests
+                // outright (403) based on embedded-WebView markers; re-issue just this GET
+                // without them and hand the real response (incl. Set-Cookie) back to the page.
+                if (uriStr.contains("yanzheng_huadong")) {
+                    request?.let { req ->
+                        runCatching { manualVerifyFetch(req, uri) }.getOrNull()?.let { return it }
+                    }
+                }
+
                 if (adBlockEnabled && adBlockEngine.shouldBlock(uri)) {
                     recordBlocked(uri.host ?: uri.toString())
                     return adBlockEngine.emptyResponse()
@@ -197,8 +245,27 @@ class WebViewConvertBridge(
                 return false
             }
 
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                Log.w(TAG, "ONERROR ${request?.url} code=${error?.errorCode} ${error?.description} main=${request?.isForMainFrame}")
+                super.onReceivedError(view, request, error)
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?
+            ) {
+                Log.w(TAG, "HTTP_ERROR ${request?.url} code=${errorResponse?.statusCode} main=${request?.isForMainFrame}")
+                super.onReceivedHttpError(view, request, errorResponse)
+            }
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 val safeUrl = url ?: return
+                view?.let { removeListenerIfRegistered(it) }
                 onStateUpdate {
                     it.copy(
                         currentUrl = safeUrl,
@@ -211,7 +278,8 @@ class WebViewConvertBridge(
                         lastBatchNodes = 0,
                         blockedAdsCount = 0,
                         chapterPrevUrl = "",
-                        chapterNextUrl = ""
+                        chapterNextUrl = "",
+                        isBotCheckPage = false
                     )
                 }
                 onPageNavigated(safeUrl, "")
@@ -220,8 +288,9 @@ class WebViewConvertBridge(
             override fun onPageFinished(view: WebView?, url: String?) {
                 val wv = view ?: return
                 val safeUrl = url ?: wv.url ?: ""
+                var capturedState: BrowserUiState? = null
                 onStateUpdate { state ->
-                    pushConfig(wv, state.convertEnabled, state.useV2Mode, state.theme, state.adBlockEnabled)
+                    capturedState = state
                     state.copy(
                         currentUrl = safeUrl,
                         urlInput = safeUrl,
@@ -231,15 +300,100 @@ class WebViewConvertBridge(
                         canGoForward = wv.canGoForward()
                     )
                 }
-                if (!hasDocStartSupport) {
-                    wv.evaluateJavascript(injectorScript, null)
+                // Probe first: on bot-check pages leave the document completely untouched
+                // (no vpNative listener, no injector globals) so verification can complete
+                // exactly as in stock Chrome; only clean pages get the conversion stack.
+                wv.evaluateJavascript(BotCheckProbe.JS) { result ->
+                    // evaluateJavascript returns bare JSON literals: boolean true arrives as "true".
+                    val isBotCheck = result?.trim()?.trim('"') == "true"
+                    if (isBotCheck) {
+                        Log.i(TAG, "BOT_CHECK page detected, skipping injection: $safeUrl")
+                        onStateUpdate { it.copy(isBotCheckPage = true) }
+                    } else {
+                        onStateUpdate { it.copy(isBotCheckPage = false) }
+                        ensureListener(wv)
+                        wv.evaluateJavascript(injectorScript, null)
+                        capturedState?.let { st ->
+                            pushConfig(wv, st.convertEnabled, st.useV2Mode, st.theme, st.adBlockEnabled)
+                        }
+                        injectSiteRuleAndCosmeticCss(wv, safeUrl)
+                        wv.evaluateJavascript("if(window.__vpControl) window.__vpControl.rescanNow();", null)
+                        refreshChapterNav(wv, safeUrl)
+                    }
                 }
-                injectSiteRuleAndCosmeticCss(wv, safeUrl)
-                wv.evaluateJavascript("if(window.__vpControl) window.__vpControl.rescanNow();", null)
-                refreshChapterNav(wv, safeUrl)
                 onPageNavigated(safeUrl, wv.title ?: "")
                 Log.i(TAG, "PAGE_FINISHED url=$safeUrl")
             }
+        }
+    }
+
+    private fun manualVerifyFetch(request: WebResourceRequest, uri: Uri): WebResourceResponse? {
+        val originalHeaders = request.requestHeaders ?: emptyMap()
+        val conn = (URL(uri.toString()).openConnection() as HttpURLConnection).apply {
+            requestMethod = (request.method ?: "GET").uppercase()
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            instanceFollowRedirects = true
+            var uaVersion = "131"
+            originalHeaders.forEach { (name, value) ->
+                when {
+                    name.equals("X-Requested-With", ignoreCase = true) -> Unit // drop embedded-WebView marker
+                    name.equals("sec-ch-ua", ignoreCase = true) -> {
+                        val major = Regex("Chrome/(\\d+)").find(value)?.groupValues?.get(1)
+                        if (major != null) {
+                            uaVersion = major
+                            setRequestProperty(name, "\"Chromium\";v=\"$major\", \"Google Chrome\";v=\"$major\", \"Not-A.Brand\";v=\"99\"")
+                        } else {
+                            setRequestProperty(name, value)
+                        }
+                    }
+                    else -> setRequestProperty(name, value)
+                }
+            }
+            // WebView may attach cookies below the interception layer; ensure the
+            // slider session cookie is present or the verify endpoint rejects us.
+            val copiedCookie = originalHeaders.entries
+                .firstOrNull { it.key.equals("Cookie", ignoreCase = true) }?.value
+            if (copiedCookie.isNullOrBlank()) {
+                runCatching { CookieManager.getInstance().getCookie(uri.toString()) }
+                    .getOrNull()?.takeIf { it.isNotBlank() }
+                    ?.let { setRequestProperty("Cookie", it) }
+            }
+            Log.d(TAG, "VERIFY_MANUAL cookieCopied=${!copiedCookie.isNullOrBlank()}")
+            if (originalHeaders.keys.none { it.equals("sec-ch-ua", ignoreCase = true) }) {
+                setRequestProperty(
+                    "sec-ch-ua",
+                    "\"Chromium\";v=\"$uaVersion\", \"Google Chrome\";v=\"$uaVersion\", \"Not-A.Brand\";v=\"99\""
+                )
+            }
+        }
+        return try {
+            val code = conn.responseCode
+            val stream = if (code in 200..399) conn.inputStream else conn.errorStream
+            val body = stream?.readBytes() ?: ByteArray(0)
+            val headers = mutableMapOf<String, String>()
+            conn.headerFields.forEach { (name, values) ->
+                if (name == null) return@forEach
+                if (name.equals("Set-Cookie", ignoreCase = true)) {
+                    values.forEach { CookieManager.getInstance().setCookie(uri.toString(), it) }
+                } else {
+                    headers[name] = values.joinToString(", ")
+                }
+            }
+            val contentType = conn.contentType ?: "application/json"
+            val mime = contentType.substringBefore(';').trim().ifBlank { "application/json" }
+            val charset = contentType.substringAfter(';', "").substringAfter('=').trim().ifBlank { "utf-8" }
+            Log.i(TAG, "VERIFY_MANUAL $uri -> $code ${body.size}B")
+            WebResourceResponse(
+                mime,
+                charset,
+                code,
+                conn.responseMessage ?: "",
+                headers,
+                ByteArrayInputStream(body)
+            )
+        } finally {
+            conn.disconnect()
         }
     }
 
@@ -419,7 +573,7 @@ class WebViewConvertBridge(
 
     fun applyUserAgent(webView: WebView, desktopMode: Boolean) {
         webView.settings.userAgentString =
-            if (desktopMode) DESKTOP_UA else WebSettings.getDefaultUserAgent(context)
+            if (desktopMode) DESKTOP_UA else chromeMobileUa(context)
         webView.reload()
     }
 

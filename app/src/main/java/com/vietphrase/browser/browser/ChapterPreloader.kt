@@ -232,7 +232,7 @@ object ChapterPreloader {
     private fun HttpURLConnection.applyWebViewHeaders(context: Context, urlStr: String) {
         // Reuse the WebView UA + cookies (e.g. cf_clearance after the user passes
         // Turnstile once in the browser) so preload/batch fetches pass the same checks.
-        val webUa = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull()
+        val webUa = runCatching { WebViewConvertBridge.chromeMobileUa(context) }.getOrNull()
         setRequestProperty("User-Agent", if (webUa.isNullOrBlank()) UA else webUa)
         runCatching { CookieManager.getInstance().getCookie(urlStr) }
             .getOrNull()?.takeIf { it.isNotBlank() }

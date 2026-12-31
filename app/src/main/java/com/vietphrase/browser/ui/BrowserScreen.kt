@@ -649,6 +649,43 @@ fun BrowserScreen(
 
             HorizontalDivider(color = VpColors.SurfaceBorder, thickness = 1.dp)
 
+            if (state.isBotCheckPage && !isHome) {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(VpColors.SurfaceContainer)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Trang đang chặn WebView bằng xác minh — mở bằng Chrome:",
+                        fontSize = 12.sp,
+                        color = VpColors.OnSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    androidx.compose.material3.TextButton(onClick = {
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(state.currentUrl)
+                                )
+                            )
+                        }
+                    }) {
+                        Text(
+                            text = "Mở bằng Chrome",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = VpColors.Primary
+                        )
+                    }
+                }
+                HorizontalDivider(color = VpColors.SurfaceBorder, thickness = 1.dp)
+            }
+
             // Airy borderless 5-item bottom bar
             Row(
                 modifier = Modifier

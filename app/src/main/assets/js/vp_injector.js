@@ -74,10 +74,16 @@
                 var t = (document.title || "").toLowerCase();
                 hit = t.indexOf("just a moment") >= 0 || t.indexOf("human verification") >= 0;
             }
-            if (!hit && document.body) {
-                var bt = (document.body.innerText || "").slice(0, 3000);
-                hit = bt.indexOf("人机身份验证") >= 0 || bt.indexOf("拖动滑块") >= 0 ||
-                      bt.indexOf("Please complete human verification") >= 0;
+            if (!hit) {
+                // Raw HTML (not innerText): works before layout and even if a widget
+                // renders late; also catches markers in attributes/scripts.
+                var hay = "";
+                try {
+                    hay = ((document.body && document.body.innerHTML) || document.documentElement.innerHTML || "").slice(0, 12000);
+                } catch (_) {}
+                hit = hay.indexOf("人机身份验证") >= 0 || hay.indexOf("拖动滑块") >= 0 ||
+                      hay.indexOf("Please complete human verification") >= 0 ||
+                      hay.indexOf("cf-turnstile") >= 0 || hay.indexOf("g-recaptcha") >= 0;
             }
             if (hit) botCheckLatched = true;
             return hit;
@@ -636,6 +642,7 @@
         inflight.clear();
         pendingNodes.clear();
         if (!state.enabled) return;
+        if (isBotCheckPage()) return;
 
         pruneDisconnected();
         trackedNodes.forEach(function (node) {
@@ -664,6 +671,13 @@
         if (observer || !document.documentElement) return;
         observer = new MutationObserver(function (mutations) {
             if (isApplying) return;
+            if (isBotCheckPage()) {
+                try { observer.disconnect(); } catch (_) {}
+                pendingNodes.clear();
+                pendingMeta = false;
+                if (trackedNodes.size) restoreOriginal();
+                return;
+            }
             var foundNew = false;
             for (var i = 0; i < mutations.length; i++) {
                 var m = mutations[i];
@@ -1081,7 +1095,10 @@
     }
 
     function boot() {
-        if (isBotCheckPage()) return;
+        if (isBotCheckPage()) {
+            try { if (observer) observer.disconnect(); } catch (_) {}
+            return;
+        }
         bindNativeListener();
         applyUnlockSelection();
         applyAdblockCss(state.adblock);

@@ -37,6 +37,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import java.util.zip.ZipInputStream
 
 class CoreUtilsUnitTest {
@@ -513,18 +514,6 @@ class CoreUtilsUnitTest {
             "/read/398329/2199654",
             ChapterPreloader.extractMetaRefreshUrl("<meta http-equiv=\"refresh\" content=\"0;url=/read/398329/2199654\">")
         )
-        assertEquals(
-            "https://69shuba.cx/read/398329/2199653",
-            ChapterPreloader.rotateShubaMirror("https://69shuba.tw/read/398329/2199653")
-        )
-        assertEquals(
-            "https://69shuba.tw/read/398329/2199653",
-            ChapterPreloader.rotateShubaMirror("https://www.69shuba.pro/read/398329/2199653")
-        )
-        assertNull(ChapterPreloader.rotateShubaMirror("https://czbooks.net/n/abc"))
-        assertNull(ChapterPreloader.rotateShubaMirror("https://69shuba.com/read/398329/2199653"))
-        assertNull(ChapterPreloader.rotateShubaMirror("https://69shuba.tw/txt/398329/2199653"))
-
         assertTrue(ChapterPreloader.isBotChallengePage("<div class=\"cf-turnstile\"></div>"))
         assertTrue(ChapterPreloader.isBotChallengePage("<title>Just a moment...</title>"))
         assertFalse(ChapterPreloader.isBotChallengePage("<div class=\"txtnav\"><h1>第一章</h1><p>正文</p></div>"))
@@ -555,6 +544,75 @@ class CoreUtilsUnitTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun storyFileParsing_splitsTxtChaptersAndReadsEpubSpine() {
+        val txt = "序言第一行。\n\n第一章 开始\n林动站在山峰前。\n他有一头黑发。\n\n第二章 继续\n第二段文字。\n"
+        val txtChapters = BatchChapterDownloader.parseTxtChapters(txt.toByteArray(Charsets.UTF_8), "测试书")
+        assertEquals(3, txtChapters.size)
+        assertEquals("测试书", txtChapters[0].titleOrig)
+        assertEquals("第一章 开始", txtChapters[1].titleOrig)
+        assertTrue(txtChapters[2].origParagraphs.any { it.contains("第二段") })
+
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { z ->
+            fun add(name: String, content: String) {
+                z.putNextEntry(ZipEntry(name))
+                z.write(content.toByteArray(Charsets.UTF_8))
+                z.closeEntry()
+            }
+            add(
+                "META-INF/container.xml",
+                """<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"""
+            )
+            add(
+                "OEBPS/content.opf",
+                """<package><manifest><item id="c1" href="c1.xhtml"/><item id="c2" href="c2.xhtml"/><item id="cover" href="cover.xhtml"/></manifest><spine><itemref idref="cover"/><itemref idref="c1"/><itemref idref="c2"/></spine></package>"""
+            )
+            add("OEBPS/cover.xhtml", "<html><head><title>Cover</title></head><body><p>封面</p></body></html>")
+            add(
+                "OEBPS/c1.xhtml",
+                "<html><head><title>第一章 开始</title></head><body><p>林动站在山峰前。</p><p>他有一头黑发。</p></body></html>"
+            )
+            add(
+                "OEBPS/c2.xhtml",
+                "<html><body><h2>第二章 继续</h2><p>第二段文字内容在这里。</p><p>另一段文字继续。</p></body></html>"
+            )
+        }
+        val epubChapters = BatchChapterDownloader.parseEpubChapters(baos.toByteArray(), "测试书")
+        assertEquals(2, epubChapters.size)
+        assertEquals("第一章 开始", epubChapters[0].titleOrig)
+        assertTrue(epubChapters[0].origParagraphs.any { it.contains("林动") })
+        assertEquals("第二章 继续", epubChapters[1].titleOrig)
+    }
+
+    @Test
+    fun chapterPreloader_mapsChapterUrlToAlternateSource() {
+        assertEquals(
+            "https://69shuba.cx/2199654",
+            ChapterPreloader.mapToSourceUrl(
+                "https://69shuba.tw/read/398329/2199654",
+                "https://69shuba.tw/read/398329",
+                "https://69shuba.cx"
+            )
+        )
+        assertEquals(
+            "https://czbooks.net/n/book1/2199654",
+            ChapterPreloader.mapToSourceUrl(
+                "https://69shuba.tw/read/398329/2199654",
+                "https://69shuba.tw/read/398329",
+                "https://czbooks.net/n/book1"
+            )
+        )
+        assertEquals(
+            "https://example.com/other",
+            ChapterPreloader.mapToSourceUrl(
+                "https://unrelated.com/x",
+                "https://69shuba.tw/read/398329",
+                "https://example.com/other"
+            )
+        )
     }
 
     @Test

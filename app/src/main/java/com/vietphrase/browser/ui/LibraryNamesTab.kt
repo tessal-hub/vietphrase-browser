@@ -63,7 +63,9 @@ internal fun LibraryNamesTab(
     onDeleteGlobalOverride: (zh: String) -> Unit,
     onImportStoryNamesTxt: () -> Unit,
     onExportStoryNamesTxt: () -> Unit,
-    onReverseSearch: suspend (String) -> List<ReverseHit> = { emptyList() }
+    onReverseSearch: suspend (String) -> List<ReverseHit> = { emptyList() },
+    onSaveStorySources: (Long, List<String>) -> Unit = { _, _ -> },
+    onPromoteStoryNamesToGlobal: () -> Unit = {}
 ) {
     var showGlobal by remember { mutableStateOf(false) }
     var zhInput by remember { mutableStateOf("") }
@@ -73,6 +75,10 @@ internal fun LibraryNamesTab(
     var editingMeta by remember { mutableStateOf(false) }
     var metaTitle by remember(activeProfile?.id) { mutableStateOf(activeProfile?.title ?: "") }
     var metaPrefix by remember(activeProfile?.id) { mutableStateOf(activeProfile?.urlPrefix ?: "") }
+    var sourcesText by remember(activeProfile?.id, activeProfile?.sourceUrls) {
+        mutableStateOf((activeProfile?.sourceUrls ?: emptyList()).joinToString("\n"))
+    }
+    var promoteArmed by remember(activeProfile?.id) { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -238,6 +244,28 @@ internal fun LibraryNamesTab(
                         },
                         modifier = Modifier.align(Alignment.End)
                     ) { Text("Lưu hồ sơ") }
+                    OutlinedTextField(
+                        value = sourcesText,
+                        onValueChange = { sourcesText = it },
+                        label = { Text("Nguồn phụ của truyện (mỗi dòng một URL)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2
+                    )
+                    Button(
+                        onClick = {
+                            onSaveStorySources(
+                                activeProfile.id,
+                                sourcesText.lineSequence().map { it.trim() }
+                                    .filter { it.isNotEmpty() }.toList()
+                            )
+                        },
+                        modifier = Modifier.align(Alignment.End)
+                    ) { Text("Lưu nguồn phụ") }
+                    Text(
+                        text = "Đổi nguồn trong Reader (menu Aa) giữ nguyên Names/từ điển của truyện này.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
@@ -253,6 +281,25 @@ internal fun LibraryNamesTab(
                     enabled = storyNames.isNotEmpty(),
                     modifier = Modifier.weight(1f)
                 ) { Text("Xuất Names.txt", fontSize = 12.sp) }
+            }
+            OutlinedButton(
+                onClick = {
+                    if (!promoteArmed) {
+                        promoteArmed = true
+                    } else {
+                        promoteArmed = false
+                        onPromoteStoryNamesToGlobal()
+                    }
+                },
+                enabled = storyNames.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (promoteArmed) "Chạm lại để chuyển ${storyNames.size} Names thành từ điển chung"
+                    else "Chuyển toàn bộ Names sang từ điển chung",
+                    fontSize = 12.sp,
+                    color = if (promoteArmed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                )
             }
         } else {
             Text(

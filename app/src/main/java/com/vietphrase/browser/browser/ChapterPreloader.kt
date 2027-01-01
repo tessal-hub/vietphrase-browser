@@ -65,13 +65,13 @@ object ChapterPreloader {
         Pattern.CASE_INSENSITIVE
     )
 
-    private val CHAPTER_TITLE_REGEX = Regex("ç¬¬[é›¶ã€‡ä¸€äºŒä¸¤ä¸‰å››äº”å…­ä¸ƒå…«ä¹åç™¾åƒä¸‡0-9]+\\s*[ç« èŠ‚å›žèŠ‚å·é›†è¯]")
-    private val TOC_LABELS = listOf("ç›®å½•", "ç« èŠ‚ç›®å½•", "å…¨éƒ¨ç« èŠ‚", "ç« èŠ‚åˆ—è¡¨", "å°è¯´ç›®å½•")
+    private val CHAPTER_TITLE_REGEX = Regex("Ã§Â¬Â¬[Ã©â€ºÂ¶Ã£â‚¬â€¡Ã¤Â¸â‚¬Ã¤ÂºÅ’Ã¤Â¸Â¤Ã¤Â¸â€°Ã¥â€ºâ€ºÃ¤Âºâ€Ã¥â€¦Â­Ã¤Â¸Æ’Ã¥â€¦Â«Ã¤Â¹ÂÃ¥ÂÂÃ§â„¢Â¾Ã¥ÂÆ’Ã¤Â¸â€¡0-9]+\\s*[Ã§Â«Â Ã¨Å â€šÃ¥â€ºÅ¾Ã¨Å â€šÃ¥ÂÂ·Ã©â€ºâ€ Ã¨Â¯Â]")
+    private val TOC_LABELS = listOf("Ã§â€ºÂ®Ã¥Â½â€¢", "Ã§Â«Â Ã¨Å â€šÃ§â€ºÂ®Ã¥Â½â€¢", "Ã¥â€¦Â¨Ã©Æ’Â¨Ã§Â«Â Ã¨Å â€š", "Ã§Â«Â Ã¨Å â€šÃ¥Ë†â€”Ã¨Â¡Â¨", "Ã¥Â°ÂÃ¨Â¯Â´Ã§â€ºÂ®Ã¥Â½â€¢")
 
     /**
      * Best-effort chapter list: reuse links on the chapter page itself, or
-     * follow a ç›®å½•-style link to the book TOC page. shortcut: generic
-     * ç¬¬Xç« /href heuristics, no per-site parsing beyond an optional
+     * follow a Ã§â€ºÂ®Ã¥Â½â€¢-style link to the book TOC page. shortcut: generic
+     * Ã§Â¬Â¬XÃ§Â«Â /href heuristics, no per-site parsing beyond an optional
      * tocSelector scope token; add a site-specific pattern when a site breaks.
      */
     suspend fun fetchToc(
@@ -155,29 +155,31 @@ object ChapterPreloader {
 
     private val SHUBA_HOSTS = listOf("69shuba.com", "69yuedu.net", "69shuba.cx", "69shuba.pro", "69shuba.tw")
 
-    // Newer mirrors sharing the /read/{book}/{chapter} URL scheme. Classic .com uses a
-    // different scheme (its /read/ URLs 404), so it is excluded from rotation.
-    private val SHUBA_ROTATION = listOf("69shuba.tw", "69shuba.cx", "69shuba.pro")
+    internal fun shubaBareHost(hostRaw: String): String? {
+        val host = hostRaw.lowercase(Locale.ROOT).removePrefix("www.")
+        return SHUBA_HOSTS.firstOrNull { host == it || host.endsWith(".$it") }
+    }
 
-    /** Next 69shuba mirror host for the same /read/ URL (keeps scheme/path/query), else null. */
-    internal fun rotateShubaMirror(urlStr: String): String? {
-        val u = runCatching { URL(urlStr) }.getOrNull() ?: return null
-        val host = u.host.lowercase(Locale.ROOT).removePrefix("www.")
-        val bare = SHUBA_ROTATION.firstOrNull { host == it || host.endsWith(".$it") } ?: return null
-        val path = u.path.orEmpty()
-        if (!Regex("""^/read/\d+/\d+/?(\.html?)?$""").matches(path)) return null
-        val next = SHUBA_ROTATION[(SHUBA_ROTATION.indexOf(bare) + 1) % SHUBA_ROTATION.size]
-        val suffix = path +
-            if (u.query != null) "?${u.query}" else "" +
-            if (u.ref != null) "#${u.ref}" else ""
-        return "${u.protocol}://$next$suffix"
+    /**
+     * Maps the current chapter URL onto an alternate source of the same story by
+     * carrying over the suffix after the primary prefix. Only reliable when both
+     * sources share the same URL structure (69shuba mirrors use separate chapter
+     * id spaces, so cross-mirror chapter mapping is intentionally not attempted).
+     */
+    internal fun mapToSourceUrl(currentUrl: String, primaryPrefix: String, targetBase: String): String {
+        val target = targetBase.trim().trimEnd('/')
+        val prefix = primaryPrefix.trim().trimEnd('/')
+        if (prefix.isNotEmpty() && currentUrl.startsWith(prefix)) {
+            val rest = currentUrl.substring(prefix.length)
+            return target + if (rest.startsWith("/")) rest else "/$rest"
+        }
+        return target
     }
 
     /** Alternate mirror hosts for the 69shuba family (same path/query), empty for other sites. */
     internal fun mirrorCandidates(urlStr: String): List<String> {
         val u = runCatching { URL(urlStr) }.getOrNull() ?: return emptyList()
-        val host = u.host.lowercase(Locale.ROOT).removePrefix("www.")
-        val bare = SHUBA_HOSTS.firstOrNull { host == it || host.endsWith(".$it") } ?: return emptyList()
+        val bare = shubaBareHost(u.host) ?: return emptyList()
         val suffix = u.path.orEmpty() + if (u.query != null) "?${u.query}" else ""
         return SHUBA_HOSTS.filter { it != bare }.map { "${u.protocol}://$it$suffix" }
     }
@@ -369,17 +371,17 @@ object ChapterPreloader {
             if (rawHref.isEmpty() || rawHref.startsWith("javascript:")) continue
             val resolved = resolveUrl(pageUrl, rawHref)
             if (prevUrl.isEmpty() && (
-                    label.contains("ä¸Šä¸€ç« ") || label.contains("ä¸Šä¸€é¡µ") || label.contains("å‰ç« ") ||
-                        label.contains("ä¸Šä¸€èŠ‚") || label.contains("ä¸Šä¸€å›ž") ||
-                        label.contains("chÆ°Æ¡ng trÆ°á»›c") || label == "prev"
+                    label.contains("Ã¤Â¸Å Ã¤Â¸â‚¬Ã§Â«Â ") || label.contains("Ã¤Â¸Å Ã¤Â¸â‚¬Ã©Â¡Âµ") || label.contains("Ã¥â€°ÂÃ§Â«Â ") ||
+                        label.contains("Ã¤Â¸Å Ã¤Â¸â‚¬Ã¨Å â€š") || label.contains("Ã¤Â¸Å Ã¤Â¸â‚¬Ã¥â€ºÅ¾") ||
+                        label.contains("chÃ†Â°Ã†Â¡ng trÃ†Â°Ã¡Â»â€ºc") || label == "prev"
                     )
             ) {
                 prevUrl = resolved
             }
             if (nextUrl.isEmpty() && (
-                    label.contains("ä¸‹ä¸€ç« ") || label.contains("ä¸‹ä¸€é¡µ") || label.contains("ä¸‹ç« ") ||
-                        label.contains("ä¸‹ä¸€èŠ‚") || label.contains("ä¸‹ä¸€å›ž") ||
-                        label.contains("chÆ°Æ¡ng sau") || label == "next"
+                    label.contains("Ã¤Â¸â€¹Ã¤Â¸â‚¬Ã§Â«Â ") || label.contains("Ã¤Â¸â€¹Ã¤Â¸â‚¬Ã©Â¡Âµ") || label.contains("Ã¤Â¸â€¹Ã§Â«Â ") ||
+                        label.contains("Ã¤Â¸â€¹Ã¤Â¸â‚¬Ã¨Å â€š") || label.contains("Ã¤Â¸â€¹Ã¤Â¸â‚¬Ã¥â€ºÅ¾") ||
+                        label.contains("chÃ†Â°Ã†Â¡ng sau") || label == "next"
                     )
             ) {
                 nextUrl = resolved
@@ -412,7 +414,7 @@ object ChapterPreloader {
             }
         }
 
-        // Qidian mobile omits ä¸Šä¸€ç«  from DOM; parse prev/next chapter IDs from SSR chapterInfo JSON
+        // Qidian mobile omits Ã¤Â¸Å Ã¤Â¸â‚¬Ã§Â«Â  from DOM; parse prev/next chapter IDs from SSR chapterInfo JSON
         if (prevUrl.isEmpty() || nextUrl.isEmpty()) {
             val qm = QIDIAN_CHAPTER_URL_REGEX.matcher(pageUrl)
             if (qm.find()) {

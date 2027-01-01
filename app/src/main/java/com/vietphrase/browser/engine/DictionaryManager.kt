@@ -358,7 +358,7 @@ object DictionaryManager {
         }
     }
 
-    private fun decodeUtfAuto(bytes: ByteArray): String {
+    internal fun decodeUtfAuto(bytes: ByteArray): String {
         if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
             return String(bytes, 2, bytes.size - 2, Charset.forName("UTF-16LE"))
         }

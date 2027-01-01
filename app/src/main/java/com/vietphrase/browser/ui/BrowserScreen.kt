@@ -669,13 +669,6 @@ fun BrowserScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.End
                     ) {
-                        val mirrorUrl = com.vietphrase.browser.browser.ChapterPreloader
-                            .rotateShubaMirror(state.currentUrl)
-                        if (mirrorUrl != null) {
-                            androidx.compose.material3.TextButton(onClick = { navigateTo(mirrorUrl) }) {
-                                Text("Đổi mirror", fontSize = 12.sp, color = VpColors.Primary)
-                            }
-                        }
                         androidx.compose.material3.TextButton(onClick = {
                             runCatching {
                                 android.webkit.CookieManager.getInstance().removeAllCookies {

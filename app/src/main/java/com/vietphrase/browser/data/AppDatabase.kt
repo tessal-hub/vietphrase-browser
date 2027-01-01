@@ -10,7 +10,7 @@ class AppDatabase(context: Context) :
 
     companion object {
         const val DB_NAME = "vietphrase_browser.db"
-        const val DB_VERSION = 3
+        const val DB_VERSION = 4
 
         const val TBL_BOOKMARKS = "bookmarks"
         const val TBL_HISTORY = "history"
@@ -201,6 +201,12 @@ class AppDatabase(context: Context) :
         if (oldVersion < 3) {
             db.delete(TBL_GLOBAL_OVERRIDES, "zh_key = ?", arrayOf("强大的"))
             insertOverride(db, "强大", "cường đại", System.currentTimeMillis())
+        }
+        if (oldVersion < 4) {
+            ensureColumn(
+                db, TBL_PROFILES, "source_urls",
+                "ALTER TABLE $TBL_PROFILES ADD COLUMN source_urls TEXT NOT NULL DEFAULT ''"
+            )
         }
     }
 }

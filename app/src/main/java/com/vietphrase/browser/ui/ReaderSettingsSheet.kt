@@ -83,6 +83,9 @@ internal fun ReaderSettingsSheet(
     onToggleVolumeScroll: () -> Unit,
     onOpenLibrary: () -> Unit = {},
     onOpenAutoNer: () -> Unit = {},
+    storySources: List<String> = emptyList(),
+    currentSourceUrl: String = "",
+    onSwitchStorySource: (String) -> Unit = {},
     onRepolishAi: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -373,6 +376,41 @@ internal fun ReaderSettingsSheet(
                             onCheckedChange = { onToggleVolumeScroll() },
                             colors = switchColors
                         )
+                    }
+                    if (storySources.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Nguồn truyện (đổi nguồn giữ nguyên Names/từ điển)",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = theme.fg
+                            )
+                            storySources.forEach { src ->
+                                val selected = currentSourceUrl.startsWith(src.trimEnd('/'))
+                                OutlinedButton(
+                                    onClick = {
+                                        onDismiss()
+                                        onSwitchStorySource(src)
+                                    },
+                                    shape = RoundedCornerShape(24.dp),
+                                    border = BorderStroke(1.dp, if (selected) theme.accent else theme.border),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = theme.bg,
+                                        contentColor = theme.fg
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                ) {
+                                    Text(
+                                        text = (if (selected) "● " else "○ ") + src,
+                                        fontSize = 12.sp,
+                                        color = theme.fg,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
                     OutlinedButton(
                         onClick = {

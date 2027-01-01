@@ -22,6 +22,16 @@ class BrowserRepository(context: Context) {
         private const val MAX_HISTORY = 500
         private const val MAX_POLISH_CACHE = 200
 
+        fun parseSourceUrlsJson(json: String?): List<String> {
+            if (json.isNullOrBlank()) return emptyList()
+            return runCatching {
+                val arr = JSONArray(json)
+                List(arr.length()) { arr.optString(it).trim() }.filter { it.isNotEmpty() }
+            }.getOrDefault(emptyList())
+        }
+
+        fun serializeSourceUrls(urls: List<String>): String = JSONArray(urls).toString()
+
         /** Default web search (DuckDuckGo HTML: server-rendered results, works well in WebView, no Bing). */
         fun buildSearchUrl(query: String): String =
             "https://html.duckduckgo.com/html/?q=" + URLEncoder.encode(query.trim(), "UTF-8")
@@ -439,7 +449,7 @@ class BrowserRepository(context: Context) {
         db.rawQuery(
             """
             SELECT p.id, p.title, p.url_prefix, p.last_url, p.updated_at, COUNT(n.id),
-                   p.last_title, p.last_scroll_y, p.last_in_reader
+                   p.last_title, p.last_scroll_y, p.last_in_reader, p.source_urls
             FROM ${AppDatabase.TBL_PROFILES} p
             LEFT JOIN ${AppDatabase.TBL_NAMES} n ON n.story_id = p.id
             GROUP BY p.id
@@ -458,7 +468,8 @@ class BrowserRepository(context: Context) {
                         nameCount = c.getInt(5),
                         lastTitle = c.getString(6) ?: "",
                         lastScrollY = c.getInt(7),
-                        lastInReader = c.getInt(8) != 0
+                        lastInReader = c.getInt(8) != 0,
+                    sourceUrls = parseSourceUrlsJson(c.getString(9))
                     )
                 )
             }
@@ -472,7 +483,7 @@ class BrowserRepository(context: Context) {
         db.rawQuery(
             """
             SELECT p.id, p.title, p.url_prefix, p.last_url, p.updated_at, COUNT(n.id),
-                   p.last_title, p.last_scroll_y, p.last_in_reader
+                   p.last_title, p.last_scroll_y, p.last_in_reader, p.source_urls
             FROM ${AppDatabase.TBL_PROFILES} p
             LEFT JOIN ${AppDatabase.TBL_NAMES} n ON n.story_id = p.id
             WHERE p.id = ?
@@ -491,7 +502,8 @@ class BrowserRepository(context: Context) {
                 nameCount = c.getInt(5),
                 lastTitle = c.getString(6) ?: "",
                 lastScrollY = c.getInt(7),
-                lastInReader = c.getInt(8) != 0
+                lastInReader = c.getInt(8) != 0,
+                    sourceUrls = parseSourceUrlsJson(c.getString(9))
             )
         }
     }
@@ -517,7 +529,7 @@ class BrowserRepository(context: Context) {
         db.rawQuery(
             """
             SELECT p.id, p.title, p.url_prefix, p.last_url, p.updated_at, COUNT(n.id),
-                   p.last_title, p.last_scroll_y, p.last_in_reader
+                   p.last_title, p.last_scroll_y, p.last_in_reader, p.source_urls
             FROM ${AppDatabase.TBL_PROFILES} p
             LEFT JOIN ${AppDatabase.TBL_NAMES} n ON n.story_id = p.id
             GROUP BY p.id
@@ -555,6 +567,17 @@ class BrowserRepository(context: Context) {
                     }
                 }
 
+                if (score < 9_000) {
+                    // Alternate sources of the same story (mirrors) keep the same profile/dictionary.
+                    for (src in parseSourceUrlsJson(c.getString(9))) {
+                        val canonSrc = canonicalizeForMatch(src).removeSuffix("/")
+                        if (canonSrc.isNotEmpty() && canonUrl.startsWith(canonSrc)) {
+                            score = maxOf(score, 9_000 + canonSrc.length * 10)
+                            break
+                        }
+                    }
+                }
+
                 if (score > 0) {
                     if (nameCount > 0) score += 5
                     if (score > bestScore) {
@@ -568,7 +591,8 @@ class BrowserRepository(context: Context) {
                             nameCount = nameCount,
                             lastTitle = c.getString(6) ?: "",
                             lastScrollY = c.getInt(7),
-                            lastInReader = c.getInt(8) != 0
+                            lastInReader = c.getInt(8) != 0,
+                    sourceUrls = parseSourceUrlsJson(c.getString(9))
                         )
                     }
                 }
@@ -687,6 +711,39 @@ class BrowserRepository(context: Context) {
                 arrayOf(storyId.toString())
             )
         }
+
+    suspend fun setStorySources(storyId: Long, urls: List<String>) = withContext(Dispatchers.IO) {
+        val clean = urls.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        helper.writableDatabase.update(
+            AppDatabase.TBL_PROFILES,
+            ContentValues().apply {
+                put("source_urls", serializeSourceUrls(clean))
+                put("updated_at", System.currentTimeMillis())
+            },
+            "id = ?",
+            arrayOf(storyId.toString())
+        )
+    }
+
+    /** Bulk-promotes every story-specific Name into the global overrides dictionary. */
+    suspend fun promoteStoryNamesToGlobal(storyId: Long): Int = withContext(Dispatchers.IO) {
+        val db = helper.writableDatabase
+        var count = 0
+        db.rawQuery(
+            "SELECT COUNT(*) FROM ${AppDatabase.TBL_NAMES} WHERE story_id = ?",
+            arrayOf(storyId.toString())
+        ).use { c -> if (c.moveToFirst()) count = c.getInt(0) }
+        if (count == 0) return@withContext 0
+        val now = System.currentTimeMillis()
+        db.execSQL(
+            """
+            INSERT OR REPLACE INTO ${AppDatabase.TBL_GLOBAL_OVERRIDES} (zh_key, vi_value, updated_at)
+            SELECT zh_key, vi_value, ? FROM ${AppDatabase.TBL_NAMES} WHERE story_id = ?
+            """.trimIndent(),
+            arrayOf(now.toString(), storyId.toString())
+        )
+        count
+    }
 
     suspend fun getStoryNames(storyId: Long): List<StoryNameEntry> = withContext(Dispatchers.IO) {
         val db = helper.readableDatabase
@@ -908,7 +965,7 @@ class BrowserRepository(context: Context) {
         val profilesArr = JSONArray()
         val profilePrefixById = HashMap<Long, String>()
         db.rawQuery(
-            "SELECT id, title, url_prefix, last_url, updated_at, last_title, last_scroll_y, last_in_reader FROM ${AppDatabase.TBL_PROFILES} ORDER BY updated_at DESC",
+            "SELECT id, title, url_prefix, last_url, updated_at, last_title, last_scroll_y, last_in_reader, source_urls FROM ${AppDatabase.TBL_PROFILES} ORDER BY updated_at DESC",
             null
         ).use { c ->
             while (c.moveToNext()) {
@@ -924,6 +981,7 @@ class BrowserRepository(context: Context) {
                         put("lastTitle", c.getString(5) ?: "")
                         put("lastScrollY", c.getInt(6))
                         put("lastInReader", c.getInt(7) != 0)
+                        put("sourceUrls", JSONArray(parseSourceUrlsJson(c.getString(8))))
                     }
                 )
             }
@@ -1016,6 +1074,14 @@ class BrowserRepository(context: Context) {
                     put("last_title", obj.optString("lastTitle", ""))
                     put("last_scroll_y", obj.optInt("lastScrollY", 0))
                     put("last_in_reader", if (obj.optBoolean("lastInReader", false)) 1 else 0)
+                    val srcArr = obj.optJSONArray("sourceUrls")
+                    put(
+                        "source_urls",
+                        serializeSourceUrls(
+                            if (srcArr == null) emptyList()
+                            else List(srcArr.length()) { srcArr.optString(it) }
+                        )
+                    )
                 }
                 val id = if (existingId > 0) {
                     db.update(AppDatabase.TBL_PROFILES, cv, "id = ?", arrayOf(existingId.toString()))

@@ -23,7 +23,8 @@ data class StoryProfile(
     val nameCount: Int = 0,
     val lastTitle: String = "",
     val lastScrollY: Int = 0,
-    val lastInReader: Boolean = false
+    val lastInReader: Boolean = false,
+    val sourceUrls: List<String> = emptyList()
 )
 
 data class StoryNameEntry(

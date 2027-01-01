@@ -65,7 +65,8 @@ internal fun LibraryStoriesTab(
     offlineBytes: Long = 0L,
     onOpenOfflineChapter: (OfflineChapter) -> Unit = {},
     onDeleteOfflineChapter: (OfflineChapter) -> Unit = {},
-    onClearOfflineChapters: () -> Unit = {}
+    onClearOfflineChapters: () -> Unit = {},
+    onImportStoryFile: () -> Unit = {}
 ) {
     var showWebDav by remember { mutableStateOf(false) }
     var davUrl by remember(webDavConfig.serverUrl) { mutableStateOf(webDavConfig.serverUrl) }
@@ -239,6 +240,10 @@ internal fun LibraryStoriesTab(
             }
         }
 
+        OutlinedButton(onClick = onImportStoryFile, modifier = Modifier.fillMaxWidth()) {
+            Text("Thêm file truyện (.txt/.epub) để đọc offline", fontSize = 12.sp)
+        }
+
         if (offlineChapters.isNotEmpty()) {
             Column(
                 modifier = Modifier
@@ -357,8 +362,9 @@ internal fun LibraryStoriesTab(
                             overflow = TextOverflow.Ellipsis
                         )
                         val modeTag = if (p.lastInReader) " · Chế độ Đọc" else if (p.lastScrollY > 0) " · Cuộn ${p.lastScrollY}px" else ""
+                        val sourceTag = if (p.sourceUrls.isNotEmpty()) " · ${p.sourceUrls.size + 1} nguồn" else ""
                         Text(
-                            text = "${p.nameCount} Name$modeTag",
+                            text = "${p.nameCount} Name$modeTag$sourceTag",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.primary
                         )

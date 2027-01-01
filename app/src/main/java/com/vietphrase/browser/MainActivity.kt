@@ -1372,6 +1372,21 @@ class MainActivity : ComponentActivity() {
                     showLibrary = false
                 }
 
+                fun switchStorySource(targetBase: String) {
+                    val art = readerArticle ?: return
+                    val mapped = ChapterPreloader.mapToSourceUrl(
+                        art.pageUrl,
+                        activeProfile?.urlPrefix ?: "",
+                        targetBase
+                    )
+                    val offline = offlineChapters.firstOrNull { it.url == mapped }
+                    if (offline != null) {
+                        openOfflineChapter(offline)
+                    } else {
+                        navigateChapterInsideReader(mapped)
+                    }
+                }
+
                 fun openToc() {
                     val art = readerArticle ?: return
                     scope.launch {
@@ -1644,6 +1659,44 @@ class MainActivity : ComponentActivity() {
                         } catch (t: Throwable) {
                             Toast.makeText(this@MainActivity, "File JSON không hợp lệ: ${t.message}", Toast.LENGTH_LONG).show()
                         }
+                    }
+                }
+
+                val importStoryFileLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri == null) return@rememberLauncherForActivityResult
+                    val pid = activeProfile?.id
+                    if (pid == null) {
+                        Toast.makeText(this@MainActivity, "Hãy mở một truyện trong Tủ trước khi thêm file", Toast.LENGTH_LONG).show()
+                        return@rememberLauncherForActivityResult
+                    }
+                    importInProgress = true
+                    importProgress = 0.1f
+                    importStatusMessage = "Đang đọc file truyện..."
+                    scope.launch {
+                        val res = BatchChapterDownloader.importStoryFile(
+                            applicationContext, uri, pid, engine, currentModeFlags()
+                        )
+                        importInProgress = false
+                        res.fold(
+                            onSuccess = { count ->
+                                offlineChapters = withContext(Dispatchers.IO) {
+                                    BatchChapterDownloader.loadSavedChapters(applicationContext, pid)
+                                }
+                                offlineBytes = withContext(Dispatchers.IO) {
+                                    BatchChapterDownloader.savedChaptersSize(applicationContext, pid)
+                                }
+                                savedBatchChapterCount = offlineChapters.size
+                                readingStats = repo.getReadingStats()
+                                importStatusMessage = "Đã thêm $count chương từ file"
+                                Toast.makeText(this@MainActivity, "Đã thêm $count chương từ file", Toast.LENGTH_SHORT).show()
+                            },
+                            onFailure = { err ->
+                                importStatusMessage = "Lỗi nhập file: ${err.message ?: "không rõ"}"
+                                Toast.makeText(this@MainActivity, importStatusMessage, Toast.LENGTH_LONG).show()
+                            }
+                        )
                     }
                 }
 
@@ -1968,6 +2021,9 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             onOpenToc = { openToc() },
+                            storySources = (listOfNotNull(activeProfile?.urlPrefix?.takeIf { it.isNotBlank() }) +
+                                (activeProfile?.sourceUrls ?: emptyList())).distinct(),
+                            onSwitchStorySource = { switchStorySource(it) },
                             onNavigateChapter = { url ->
                                 val offline = offlineChapters.firstOrNull { it.url == url }
                                 if (offline != null) {
@@ -2207,6 +2263,34 @@ class MainActivity : ComponentActivity() {
                             onUpdateSiteRulesOnline = { updateSiteRulesOnline(manual = true) },
                             siteRulesUpdating = siteRulesUpdating,
                             onReverseSearch = { query -> reverseSearch(query) },
+                            onSaveStorySources = { id, urls ->
+                                scope.launch {
+                                    repo.setStorySources(id, urls)
+                                    refreshLibraryLists()
+                                    val updated = allProfiles.firstOrNull { it.id == id }
+                                    if (updated != null) {
+                                        activeProfile = updated
+                                        applyProfileAndOverridesToEngine(updated)
+                                    }
+                                    Toast.makeText(this@MainActivity, "Đã lưu ${urls.size} nguồn phụ", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onPromoteStoryNamesToGlobal = {
+                                val pid = activeProfile?.id
+                                if (pid != null) {
+                                    scope.launch {
+                                        val n = repo.promoteStoryNamesToGlobal(pid)
+                                        refreshLibraryLists()
+                                        applyProfileAndOverridesToEngine(activeProfile)
+                                        Toast.makeText(this@MainActivity, "Đã chuyển $n Names thành từ điển chung", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            onImportStoryFile = {
+                                importStoryFileLauncher.launch(
+                                    arrayOf("text/plain", "application/epub+zip", "application/octet-stream", "*/*")
+                                )
+                            },
                             onDismiss = { showLibrary = false },
                             onContinueStory = { profile ->
                                 scope.launch {

@@ -88,6 +88,9 @@ fun LibrarySheet(
     onRestoreDictBackup: () -> Unit = {},
     onCancelDictImport: () -> Unit = {},
     onReverseSearch: suspend (String) -> List<ReverseHit> = { emptyList() },
+    onSaveStorySources: (Long, List<String>) -> Unit = { _, _ -> },
+    onPromoteStoryNamesToGlobal: () -> Unit = {},
+    onImportStoryFile: () -> Unit = {},
     onDismiss: () -> Unit,
     onContinueStory: (StoryProfile) -> Unit,
     onDeleteProfile: (StoryProfile) -> Unit = {},
@@ -196,7 +199,8 @@ fun LibrarySheet(
                     offlineBytes = offlineBytes,
                     onOpenOfflineChapter = onOpenOfflineChapter,
                     onDeleteOfflineChapter = onDeleteOfflineChapter,
-                    onClearOfflineChapters = onClearOfflineChapters
+                    onClearOfflineChapters = onClearOfflineChapters,
+                    onImportStoryFile = onImportStoryFile
                 )
                 1 -> LibraryNamesTab(
                     activeProfile = activeProfile,
@@ -212,7 +216,9 @@ fun LibrarySheet(
                     onDeleteGlobalOverride = onDeleteGlobalOverride,
                     onImportStoryNamesTxt = onImportStoryNamesTxt,
                     onExportStoryNamesTxt = onExportStoryNamesTxt,
-                    onReverseSearch = onReverseSearch
+                    onReverseSearch = onReverseSearch,
+                    onSaveStorySources = onSaveStorySources,
+                    onPromoteStoryNamesToGlobal = onPromoteStoryNamesToGlobal
                 )
                 2 -> LibraryDictionaryTab(
                     stats = engineStats,

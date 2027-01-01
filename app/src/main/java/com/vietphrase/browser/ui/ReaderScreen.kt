@@ -125,6 +125,8 @@ fun ReaderScreen(
     onOpenLibrary: () -> Unit = {},
     onOpenAutoNer: () -> Unit = {},
     onOpenToc: () -> Unit = {},
+    storySources: List<String> = emptyList(),
+    onSwitchStorySource: (String) -> Unit = {},
     onRequestAiPolish: () -> Unit,
     onCancelAiPolish: () -> Unit = {},
     onToggleAiView: () -> Unit,
@@ -717,6 +719,9 @@ fun ReaderScreen(
             onToggleVolumeScroll = onToggleVolumeScroll,
             onOpenLibrary = onOpenLibrary,
             onOpenAutoNer = onOpenAutoNer,
+            storySources = storySources,
+            currentSourceUrl = article.pageUrl,
+            onSwitchStorySource = onSwitchStorySource,
             onRepolishAi = {
                 showSettingsSheet = false
                 onRequestAiPolish()

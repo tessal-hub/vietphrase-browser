@@ -66,6 +66,13 @@ object ReverseDictionary {
 
     fun buildIndex(entries: List<Pair<String, String>>): Index = Index(entries)
 
+    /** "triệu vô lượng" -> "Triệu Vô Lượng" (per-syllable capitalization for proper names). */
+    fun titleCaseProperName(text: String): String =
+        text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            .joinToString(" ") { token ->
+                token.lowercase().replaceFirstChar { it.uppercaseChar() }
+            }
+
     /** Name-list filter: matches Chinese text literally, Vietnamese ignoring case/diacritics. */
     fun matchesQuery(zh: String, vi: String, query: String): Boolean {
         val q = query.trim()

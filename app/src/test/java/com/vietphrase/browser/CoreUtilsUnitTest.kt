@@ -431,6 +431,16 @@ class CoreUtilsUnitTest {
     }
 
     @Test
+    fun reverseDictionary_titleCasesProperNames() {
+        assertEquals("Triệu Vô Lượng", ReverseDictionary.titleCaseProperName("triệu vô lượng"))
+        assertEquals("Triệu Vô Lượng", ReverseDictionary.titleCaseProperName("TRIỆU VÔ LƯỢNG"))
+        assertEquals("Âm Dương", ReverseDictionary.titleCaseProperName("âm dương"))
+        assertEquals("Lâm Động", ReverseDictionary.titleCaseProperName("  lâm   động "))
+        assertEquals("", ReverseDictionary.titleCaseProperName(""))
+        assertEquals("", ReverseDictionary.titleCaseProperName("   "))
+    }
+
+    @Test
     fun searchUrl_usesDuckDuckGoNotBing() {
         val url = BrowserRepository.buildSearchUrl("斗破苍穹 免费阅读")
         assertTrue(url.startsWith("https://html.duckduckgo.com/html/?q="))

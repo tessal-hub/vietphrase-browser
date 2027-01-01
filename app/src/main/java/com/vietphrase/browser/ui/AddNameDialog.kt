@@ -43,7 +43,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vietphrase.browser.browser.ResolvedSelection
 import com.vietphrase.browser.engine.AlignedSpan
+import androidx.compose.ui.text.style.TextDecoration
 import com.vietphrase.browser.engine.PinyinHelper
+import com.vietphrase.browser.engine.ReverseDictionary
 
 @Composable
 fun AddNameDialog(
@@ -280,7 +282,17 @@ fun AddNameDialog(
                             Text(
                                 text = "Hán–Việt: $zhHanViet",
                                 fontSize = 12.sp,
-                                color = colors.onSurfaceVariant
+                                color = colors.onSurfaceVariant,
+                                style = androidx.compose.ui.text.TextStyle(
+                                    textDecoration = TextDecoration.Underline
+                                ),
+                                modifier = Modifier
+                                    .clickable {
+                                        viText = ReverseDictionary.titleCaseProperName(zhHanViet)
+                                    }
+                                    .semantics {
+                                        contentDescription = "Chạm để điền tên riêng Hán-Việt vào ô nghĩa bên dưới"
+                                    }
                             )
                         }
                         if (existingMeaning.isNotBlank()) {
